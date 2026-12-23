@@ -18,4 +18,4 @@ http://www.orangepi.cn/orangepiwiki/index.php/Orange_Pi_4G-IoT
 
 # smp的问题
 
-由于mt6735家族的atf（trustzone.bin）没有给其他核心上电，所以在主线内核里面只有cpu0在工作。解决方法有三种，第一种是社区采用的MT6735 AArch64 boot shim（https://gitlab.com/mt6735-mainline/bootshim），第二种是重新编译atf和preloader，加入上电逻辑，而香橙派的源码里面有包含这两部分的源码，但我采用的是第三种，是直接移植bsp里面的上电逻辑做成驱动，这样既可以保留原来的preloader，还顺便实现了cpu hotplug。
+由于mt6735家族的atf（trustzone.bin）没有给其他核心上电，所以在主线内核里面只有cpu0在工作。解决方法有三种，第一种是社区采用的MT6735 AArch64 boot shim（ https://gitlab.com/mt6735-mainline/bootshim ），第二种是重新编译atf和preloader，加入上电逻辑，而香橙派的源码里面有包含这两部分的源码，但我采用的是第三种，是直接移植bsp里面的上电逻辑做成驱动，这样既可以保留原来的preloader，还顺便实现了cpu hotplug。
