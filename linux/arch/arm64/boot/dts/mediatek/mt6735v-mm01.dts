@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * WwR 4G-IoT / MT6735V portable WiFi
+ *
+ * Mainline bring-up DTS: UART0 + eMMC + microSD + USB only.
+ * Display, touch, modem, CONNSYS/WiFi and BT are intentionally omitted.
+ */
+
+/dts-v1/;
+
+#include "mt6735.dtsi"
+#include "mt6328.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/mediatek,mt6735-pinctrl.h>
+
+/ {
+	model = "WwR 4G-IoT (MT6735V)";
+	compatible = "wwr,4g-iot", "mediatek,mt6735";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc1;
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "serial0:921600n8";
+
+		zimage64,cmdline-override = "bootopt=64S3,32N2,64N2 root=/dev/mmcblk0p4 rootwait console=ttyS0,921600n8 earlycon=uart8250,mmio32,0x11002000 regulator_ignore_unused clk_ignore_unused pd_ignore_unused";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x10000000>; /* 256 MiB */
+	};
+
+	/* MT6735M MD1 modem (CCCI/ECCI/CLDMA), integrated into the base DTB. */
+	mdcldma@1000A000 {
+		compatible = "mediatek,mdcldma";
+		reg = <0 0x1000A000 0 0x1000>,	/* AP_CLDMA_AO */
+		      <0 0x1000B000 0 0x1000>,	/* MD_CLDMA_AO */
+		      <0 0x1021A000 0 0x1000>,	/* AP_CLDMA_PDN */
+		      <0 0x1021B000 0 0x1000>,	/* MD_CLDMA_PDN */
+		      <0 0x1020A000 0 0x1000>,	/* AP_CCIF_BASE */
+		      <0 0x1020B000 0 0x1000>;	/* MD_CCIF_BASE */
+		interrupt-parent = <&sysirq>;
+		interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,	/* IRQ_CLDMA */
+			     <GIC_SPI 140 IRQ_TYPE_LEVEL_LOW>,	/* IRQ_CCIF */
+			     <GIC_SPI 221 IRQ_TYPE_EDGE_FALLING>; /* IRQ_MDWDT */
+		mediatek,md_id = <0>;
+		mediatek,cldma_capability = <2>;
+		mediatek,md_smem_size = <0x10000>;
+		power-domains = <&spm MT6735_POWER_DOMAIN_MD1>;
+		pinctrl-names = "vsram_output_low", "vsram_output_high";
+		pinctrl-0 = <&vsram_low_pins>;
+		pinctrl-1 = <&vsram_high_pins>;
+		status = "okay";
+	};
+
+	ccci_off {
+		compatible = "mediatek,ccci_off";
+		power-domains = <&spm MT6735_POWER_DOMAIN_MD1>;
+		status = "okay";
+	};
+
+	/* MOLY queries this via IPC_RPC_GET_RF_CLK_BUF; values from stock mm01 DTB. */
+	rf_clock_buffer {
+		compatible = "mediatek,rf_clock_buffer";
+		mediatek,clkbuf-quantity = <4>;
+		mediatek,clkbuf-config = <2 1 1 1>;
+	};
+
+	dbgapb_base@1011a000 {
+		compatible = "mediatek,dbgapb_base";
+		reg = <0 0x1011a000 0 0x1000>;
+	};
+
+	MD1_SIM1_HOT_PLUG_EINT@0 {
+		compatible = "mediatek,MD1_SIM1_HOT_PLUG_EINT-eint";
+		/* 3-cell form keeps dtc happy; ccci reads cells 0/1 as (eint, trigger) */
+		interrupts = <0 4 0>;
+		debounce = <0 100000>;
+		dedicated = <0 0>;
+		src_pin = <0 1>;
+		sockettype = <0 0>;
+		status = "okay";
+	};
+
+	MD1_SIM2_HOT_PLUG_EINT@1 {
+		compatible = "mediatek,MD1_SIM2_HOT_PLUG_EINT-eint";
+		interrupts = <1 4 0>;
+		debounce = <1 100000>;
+		dedicated = <1 0>;
+		src_pin = <1 2>;
+		sockettype = <1 0>;
+		status = "okay";
+	};
+
+	reserved-memory {
+		/* These SoC reservations are above the 256 MiB window. */
+		memory@78000000 {
+			status = "disabled";
+		};
+
+		memory@7e000000 {
+			status = "disabled";
+		};
+
+		memory@7f800000 {
+			status = "disabled";
+		};
+
+		ramoops@43f10000 {
+			compatible = "ramoops";
+			reg = <0 0x43f10000 0 0x000e0000>;
+			no-map;
+
+			record-size = <0x00080000>;
+			console-size = <0x00010000>;
+			ftrace-size = <0x00020000>;
+			pmsg-size = <0x00010000>;
+		};
+	};
+};
+
+&pwrap {
+	status = "okay";
+};
+
+&mmc0 {
+	status = "okay";
+
+	vmmc-supply = <&mt6328_vemc33_reg>;
+	vqmmc-supply = <&mt6328_vio18_reg>;
+
+	bus-width = <8>;
+	max-frequency = <200000000>;
+	cap-mmc-highspeed;
+	mmc-ddr-1_8v;
+	mmc-hs200-1_8v;
+	mmc-hs400-1_8v;
+	non-removable;
+
+	mediatek,hs200-cmd-int-delay = <11>;
+	mediatek,hs400-cmd-int-delay = <6>;
+	mediatek,hs400-cmd-resp-sel-rising;
+	mediatek,hs400-ds-dly3 = <10>;
+	mediatek,latch-ck = <1>;
+};
+
+&mmc1 {
+	status = "okay";
+
+	vmmc-supply = <&mt6328_vmc_reg>;
+	vqmmc-supply = <&mt6328_vmch_reg>;
+
+	bus-width = <4>;
+	max-frequency = <50000000>;
+	cap-sd-highspeed;
+
+	cd-gpios = <&pio 5 GPIO_ACTIVE_HIGH>;
+};
+
+&pio {
+	uart0_pins: uart0-pins {
+		pins-rx {
+			pinmux = <PINMUX_GPIO74__FUNC_URXD0>;
+		};
+
+		pins-tx {
+			pinmux = <PINMUX_GPIO75__FUNC_UTXD0>;
+		};
+	};
+
+	/* SPM AP-BSI pads for CONNSYS: keep this in the base DTB so the
+	 * BT/WiFi overlays only add fixups, not new symbols. */
+	consys_spm_bsi: consys-spm-bsi-pins {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO110__FUNC_SPM_BSI_EN>,
+				 <PINMUX_GPIO111__FUNC_SPM_BSI_CLK>,
+				 <PINMUX_GPIO112__FUNC_SPM_BSI_D2>,
+				 <PINMUX_GPIO113__FUNC_SPM_BSI_D1>,
+				 <PINMUX_GPIO114__FUNC_SPM_BSI_D0>;
+		};
+	};
+
+	/*
+	 * MD1 VSRAM (GPIO140) pinctrl states.
+	 * GPIO110..114 (RFIC0_BSI / SPM_BSI) are claimed by the CONNSYS
+	 * "default" pinctrl state (consys-spm-bsi-pins), so mdcldma cannot
+	 * request them through pinctrl; ccci programs GPIO_MODE12 directly
+	 * (see wwr_set_bsi_pinmux() in cldma_platform.c).
+	 */
+	vsram_low_pins: vsram-low-pins {
+		vsram-low-cmd {
+			pinmux = <PINMUX_GPIO140__FUNC_GPIO140>;
+			output-low;
+		};
+	};
+
+	vsram_high_pins: vsram-high-pins {
+		vsram-high-cmd {
+			pinmux = <PINMUX_GPIO140__FUNC_GPIO140>;
+			output-high;
+		};
+	};
+
+};
+
+&uart0 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+};
+
+&usb2 {
+	status = "okay";
+	dr_mode = "peripheral";
+};
+
+&usb2phy {
+	status = "okay";
+};
+
+/* Display/GPU/camera/vcodec are not used in this bring-up. */
+&m4u { status = "disabled"; };
+&smi_common { status = "disabled"; };
+&smi_larb0 { status = "disabled"; };
+&smi_larb1 { status = "disabled"; };
+&smi_larb2 { status = "disabled"; };
+&smi_larb3 { status = "disabled"; };
+
+&mt6328_clkbuf {
+	mediatek,clkbuf-config = <2 1 1 1>;
+};
+
+/* mm01: external M9157U charger enable, active low on GPIO61 */
+&mt6328_charger {
+	charging-enable-gpios = <&pio 61 GPIO_ACTIVE_LOW>;
+};
+
+/*
+ * mm01 keys (PMIC-internal, no SoC GPIO):
+ *
+ *   PWRKEY  -> KEY_POWER      mm01 "power" key, the ONLY power-on source.
+ *                              This is the small key inside the case; the
+ *                              external case key is not wired to PMIC
+ *                              PWRKEY/HOMEKEY and produces no event at all,
+ *                              so it cannot power the board on.
+ *                              Long press (~11s) triggers PMIC reset.
+ *   HOMEKEY -> KEY_VOLUMEUP   not populated on mm01.
+ *
+ * Long-press mode 1 = power key only; timeout field 1 = vendor RST_TD=1.
+ */
+&mt6328_keys {
+	status = "okay";
+	mediatek,long-press-mode = <1>;
+	power-off-time-sec = <1>;
+
+	/* Board documentation for mm01; ignored by the key driver. */
+	mm01,only-power-on-key = "pmic-pwrkey";
+	mm01,external-case-key = "not-wired";
+};
+
+&mt6328_home {
+	linux,keycodes = <KEY_VOLUMEUP>;
+};
+
+&reserved_memory {
+	/* Fixed reservations inside the low 256MB window.  The actual DRAM size
+	 * is provided by preloader/LK through the /memory node (LK expands it
+	 * from mblock_info: 512MB -> ~0x5F8C0000, 256MB -> ~0x4F8C0000), and no
+	 * mem= cmdline cap is used.  Both ranges below stay inside 256MB even
+	 * when LK reserves the top 7MB framebuffer, so the same DTB works for
+	 * both 256MB and 512MB boards.
+	 *
+	 * Kernel Image remains at 0x48000000 (raw worst-case end 0x4B030000,
+	 * current trimmed image end 0x493F0000); tags/DTB at 0x4E000000.
+	 */
+	consys_mem_wwr: consys-mem@4b200000 {
+		/* 2MB-aligned 1MB slot after the worst-case kernel image and
+		 * before the DTB at 0x4E000000. */
+		reg = <0 0x4b200000 0 0x100000>;
+		no-map;
+	};
+
+	/* MD1 RAM/ROM + shared memory.  Keep no-map off: ccci_ioremap_ram()
+	 * uses memremap(WB).  0x44000000 is 32MB-aligned and ends at
+	 * 0x47810000, before the kernel Image at 0x48000000. */
+	reserve_memory_ccci_md1: reserve-memory-ccci_md1 {
+		compatible = "mediatek,reserve-memory-ccci_md1";
+		reg = <0 0x44000000 0 0x3810000>;
+	};
+};
+
+/*
+ * LK's PSCI CPU_ON does not power on the per-core MTCMOS domain, which makes
+ * the kernel time out after 5s on every secondary CPU.  Use the MT6735
+ * bring-up ops that release the core from reset after PSCI CPU_ON.
+ */
+&cpu1 {
+	enable-method = "mediatek,mt6735-smp";
+};
+
+&cpu2 {
+	enable-method = "mediatek,mt6735-smp";
+};
+
+&cpu3 {
+	enable-method = "mediatek,mt6735-smp";
+};
