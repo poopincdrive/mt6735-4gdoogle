@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "MediaTek MT6735 connectivity support"
+
+config MTK_COMBO
+	tristate "MediaTek MT6735 combo (WMT/STP/BTIF) core drivers"
+	depends on ARCH_MEDIATEK && BT
+	default m
+	help
+	  This enables the ported MediaTek MT6735 connectivity combo core
+	  drivers: BTIF, WMT/STP, the HCI bridge, the WiFi control node and
+	  the BT/WiFi device-tree overlay loaders.
+
+	  To compile these drivers as modules, choose M here.
+
+config MTK_COMBO_WIFI
+	tristate "MediaTek MT6625/MT6735 WLAN gen2 driver"
+	depends on MTK_COMBO && CFG80211
+	default m
+	help
+	  This enables the ported MediaTek MT6625/MT6735 WLAN gen2 driver
+	  (wlan_gen2) and its device-tree overlay loader.
+
+	  To compile this driver as a module, choose M here.
+
+endmenu

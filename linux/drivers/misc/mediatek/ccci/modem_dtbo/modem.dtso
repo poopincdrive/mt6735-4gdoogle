@@ -1,0 +1,129 @@
+/dts-v1/;
+/plugin/;
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/power/mt6735-power.h>
+#include <dt-bindings/pinctrl/mediatek,mt6735-pinctrl.h>
+
+/*
+ * MT6735M modem DT overlay (applied by modem_dtbo.ko at module load).
+ * Contents mirror the STOCK mm01 boot.img dtb (modem-relevant nodes):
+ *   - mdcldma@1000A000 : ECCCI/CLDMA platform device (MD1) + pinctrl states
+ *     (vsram_output_low/high = GPIO140 VSRAM ext power, RFIC0_01/04_mode =
+ *     GPIO110..114 RFIC0 BSI bus muxing; without BSI mux the AP cannot
+ *     configure the RF chip -> no signal)
+ *   - ccci_off         : modem power-off driver
+ *   - rf_clock_buffer  : values from stock mm01 dtb {2,1,1,1}
+ *   - reserved-memory  : MD1 image/smem region description
+ */
+&{/} {
+	reserved-memory {
+		reserve-memory-ccci_md1 {
+			compatible = "mediatek,reserve-memory-ccci_md1";
+			no-map;
+			reg = <0 0x58000000 0 0x3810000>;
+		};
+	};
+
+	mdcldma@1000A000 {
+		compatible = "mediatek,mdcldma";
+		reg = <0 0x1000A000 0 0x1000>,	/* AP_CLDMA_AO */
+		      <0 0x1000B000 0 0x1000>,	/* MD_CLDMA_AO */
+		      <0 0x1021A000 0 0x1000>,	/* AP_CLDMA_PDN */
+		      <0 0x1021B000 0 0x1000>,	/* MD_CLDMA_PDN */
+		      <0 0x1020A000 0 0x1000>,	/* AP_CCIF_BASE */
+		      <0 0x1020B000 0 0x1000>;	/* MD_CCIF_BASE */
+		interrupt-parent = <&sysirq>;
+		interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_HIGH>,	/* IRQ_CLDMA */
+			     <GIC_SPI 140 IRQ_TYPE_LEVEL_LOW>,	/* IRQ_CCIF */
+			     <GIC_SPI 221 IRQ_TYPE_EDGE_FALLING>; /* IRQ_MDWDT */
+		mediatek,md_id = <0>;
+		mediatek,cldma_capability = <2>;
+		mediatek,md_smem_size = <0x10000>;
+		power-domains = <&spm MT6735_POWER_DOMAIN_MD1>;
+		pinctrl-names = "vsram_output_low", "vsram_output_high",
+				"RFIC0_01_mode", "RFIC0_04_mode";
+		pinctrl-0 = <&vsram_low_pins>;
+		pinctrl-1 = <&vsram_high_pins>;
+		pinctrl-2 = <&rfic0_01_pins>;
+		pinctrl-3 = <&rfic0_04_pins>;
+		status = "okay";
+	};
+
+	ccci_off {
+		compatible = "mediatek,ccci_off";
+		power-domains = <&spm MT6735_POWER_DOMAIN_MD1>;
+		status = "okay";
+	};
+
+	rf_clock_buffer {
+		compatible = "mediatek,rf_clock_buffer";
+		mediatek,clkbuf-quantity = <4>;
+		mediatek,clkbuf-config = <2 1 1 1>;
+	};
+
+
+	/* vendor-compatible syscon nodes expected by eccci/mt6735/ccci_platform.c */
+	infracfg_ao@10000000 {
+		compatible = "mediatek,INFRACFG_AO";
+		reg = <0 0x10000000 0 0x1000>;
+	};
+
+	dbgapb_base@1011a000 {
+		compatible = "mediatek,dbgapb_base";
+		reg = <0 0x1011a000 0 0x1000>;
+	};
+
+	MD1_SIM1_HOT_PLUG_EINT@0 {
+		compatible = "mediatek,MD1_SIM1_HOT_PLUG_EINT-eint";
+		interrupts = <0 4>;
+		debounce = <0 100000>;
+		dedicated = <0 0>;
+		src_pin = <0 1>;
+		sockettype = <0 0>;
+		status = "okay";
+	};
+
+	MD1_SIM2_HOT_PLUG_EINT@1 {
+		compatible = "mediatek,MD1_SIM2_HOT_PLUG_EINT-eint";
+		interrupts = <1 4>;
+		debounce = <1 100000>;
+		dedicated = <1 0>;
+		src_pin = <1 2>;
+		sockettype = <1 0>;
+		status = "okay";
+	};
+
+};
+
+/ {
+	fragment@200 {
+		target-path = "/soc/pin-controller@10211000";
+		__overlay__ {
+			/* pinctrl-paris 要求 pinmux 放在组的子节点里 */
+			vsram_low_pins: vsram_low_pins {
+				vsram_low_cmd { pinmux = <PINMUX_GPIO140__FUNC_GPIO140>; output-low; };
+			};
+			vsram_high_pins: vsram_high_pins {
+				vsram_high_cmd { pinmux = <PINMUX_GPIO140__FUNC_GPIO140>; output-high; };
+			};
+			rfic0_01_pins: rfic0_01_pins {
+				rfic0_01_cmd {
+					pinmux = <PINMUX_GPIO110__FUNC_RFIC0_BSI_EN>,
+						 <PINMUX_GPIO111__FUNC_RFIC0_BSI_CK>,
+						 <PINMUX_GPIO112__FUNC_RFIC0_BSI_D2>,
+						 <PINMUX_GPIO113__FUNC_RFIC0_BSI_D1>,
+						 <PINMUX_GPIO114__FUNC_RFIC0_BSI_D0>;
+				};
+			};
+			rfic0_04_pins: rfic0_04_pins {
+				rfic0_04_cmd {
+					pinmux = <PINMUX_GPIO110__FUNC_SPM_BSI_EN>,
+						 <PINMUX_GPIO111__FUNC_SPM_BSI_CLK>,
+						 <PINMUX_GPIO112__FUNC_SPM_BSI_D2>,
+						 <PINMUX_GPIO113__FUNC_SPM_BSI_D1>,
+						 <PINMUX_GPIO114__FUNC_SPM_BSI_D0>;
+				};
+			};
+		};
+	};
+};

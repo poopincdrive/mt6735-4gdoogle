@@ -24,6 +24,7 @@ ccflags-y += -DCONFIG_MTK_PLATFORM='"mt6735"'
 ccflags-y += -DCONFIG_MTK_MD_SBP_CUSTOM_VALUE='"0"'
 ccflags-y += -include $(src)/include/ccci_compat.h
 
+obj-$(CONFIG_MTK_CCCI) += modem_dtbo/
 obj-$(CONFIG_MTK_CCCI) += ccci.o
 
 ccci-y := eccci/ccci_core.o \

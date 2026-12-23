@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MTK_CONN_MD
+	tristate "MediaTek MT6735 CONN-MD bridge driver"
+	depends on ARCH_MEDIATEK
+	default m
+	help
+	  This enables the ported MediaTek MT6735 CONN-MD bridge driver
+	  (conn_md_bridge), used by the WMT/STP connectivity drivers to
+	  exchange messages with the modem.
+
+	  To compile this driver as a module, choose M here.

@@ -1,0 +1,18 @@
+/dts-v1/;
+/plugin/;
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/clock/mediatek,mt6735-pericfg.h>
+
+/* No labels: the WiFi node is matched by compatible, so the overlay only
+ * needs __fixups__ and leaves no /__symbols__ entries behind. */
+
+&{/} {
+	wifi@180f0000 {
+		compatible = "mediatek,WIFI";
+		reg = <0 0x180f0000 0 0x005c>;
+		interrupt-parent = <&sysirq>;
+		interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&pericfg CLK_PERI_APDMA>;
+		clock-names = "wifi-dma";
+	};
+};

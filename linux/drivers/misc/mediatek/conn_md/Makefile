@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 # MTK CONN-MD bridge driver, ported from vendor BSP for mainline 7.3.
-obj-m += conn_md_bridge.o
+obj-$(CONFIG_MTK_CONN_MD) += conn_md_bridge.o
 conn_md_bridge-y := conn_md.o conn_md_exp.o conn_md_log.o conn_md_dump.o conn_md_dbg.o conn_md_test.o
 
 ccflags-y += -I$(src)/include
