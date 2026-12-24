@@ -150,6 +150,17 @@
 
 	/delete-node/ mmc2_pins_default;
 	/delete-node/ mmc2_pins_uhs;
+
+	/* SPM AP-BSI pads for CONNSYS (MT6625L WiFi/Bluetooth). */
+	consys_spm_bsi: consys-spm-bsi-pins {
+		pins-cmd-dat {
+			pinmux = <PINMUX_GPIO110__FUNC_SPM_BSI_EN>,
+				 <PINMUX_GPIO111__FUNC_SPM_BSI_CLK>,
+				 <PINMUX_GPIO112__FUNC_SPM_BSI_D2>,
+				 <PINMUX_GPIO113__FUNC_SPM_BSI_D1>,
+				 <PINMUX_GPIO114__FUNC_SPM_BSI_D0>;
+		};
+	};
 };
 
 &pwrap {
@@ -159,4 +170,98 @@
 /* This domain does not come up on MT6735M, and the only thing using it on MT6735M is LARB3 which does not exist */
 &spm {
 	/delete-node/ power-domain@MT6735_POWER_DOMAIN_VEN;
+};
+
+/ {
+
+/*
+ * MT6735M connectivity nodes (MT6625L WiFi/Bluetooth/GPS combo).
+ * Kept in the SoC dtsi so both MT6735M board variants share them;
+ * the board DTS only supplies the board-specific reserved-memory region.
+ *
+ * Register offsets follow the downstream MT6735M DTS (MT6735P/MT6735V
+ * share the MT6735M offsets, not the MT6735 ones):
+ *   - BTIF DMA windows are 0x11000780/0x11000800, IRQ 111/112
+ *     (MT6735 uses 0x11000880/0x11000900, IRQ 113/114).
+ *   - CONNSYS registers are 0x18070000/0x10212000/0x10000000/0x10006000.
+ */
+btif_tx: btif_tx@11000780 {
+	compatible = "mediatek,btif_tx";
+	reg = <0 0x11000780 0 0x80>;
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 111 IRQ_TYPE_LEVEL_LOW>;
+};
+
+btif_rx: btif_rx@11000800 {
+	compatible = "mediatek,btif_rx";
+	reg = <0 0x11000800 0 0x80>;
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_LOW>;
+};
+
+btif@1100c000 {
+	compatible = "mediatek,btif";
+	reg = <0 0x1100c000 0 0x1000>;
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL_LOW>;
+	clocks = <&pericfg CLK_PERI_BTIF>, <&pericfg CLK_PERI_APDMA>;
+	clock-names = "btifc", "apdmac";
+};
+
+consys: consys@18070000 {
+	compatible = "mediatek,mt6735m-consys", "mediatek,mt6735-consys";
+	reg = <0 0x18070000 0 0x200>, <0 0x10212000 0 0x100>,
+	      <0 0x10000000 0 0x2000>, <0 0x10006000 0 0x1000>;
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 227 IRQ_TYPE_LEVEL_LOW>,
+		     <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;
+	power-domains = <&spm MT6735_POWER_DOMAIN_CONN>;
+	clocks = <&infracfg CLK_INFRA_CONNMCU_BUS>,
+		 <&infracfg CLK_INFRA_CONNMCU_BUS>,
+		 <&mt6328_clkbuf 1>;
+	clock-names = "conn", "bus", "clkbuf_conn";
+	pinctrl-names = "default";
+	pinctrl-0 = <&consys_spm_bsi>;
+	vcn18-supply = <&mt6328_vcn18_reg>;
+	vcn28-supply = <&mt6328_vcn28_reg>;
+	vcn33_bt-supply = <&mt6328_vcn33_bt_reg>;
+	vcn33_wifi-supply = <&mt6328_vcn33_wifi_reg>;
+};
+
+wifi@180f0000 {
+	compatible = "mediatek,WIFI";
+	reg = <0 0x180f0000 0 0x005c>;
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_LOW>;
+	clocks = <&pericfg CLK_PERI_APDMA>;
+	clock-names = "wifi-dma";
+};
+
+/* Bluetooth SCO CVSD hardware (MT6625L BTSYS/infra). */
+btcvsd@10000000 {
+	compatible = "mediatek,audio_bt_cvsd";
+	offset = <0x700 0x800 0xfd0 0xfd4 0xfd8>;
+	reg = <0 0x10000000 0 0x1000>,
+	      <0 0x18000000 0 0x10000>,
+	      <0 0x18080000 0 0x8000>;
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 228 IRQ_TYPE_LEVEL_LOW>;
+};
+
+/* AP AUXADC channel map used by the modem RPC ADC helper in ccci. */
+adc_hw@11001000 {
+	compatible = "mediatek,mt6735-auxadc";
+	reg = <0 0x11001000 0 0x1000>;
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 76 IRQ_TYPE_EDGE_FALLING>;
+	clocks = <&pericfg CLK_PERI_AUXADC>;
+	clock-names = "auxadc-main";
+	adc-channel {
+		compatible = "mediatek,adc_channel";
+		mediatek,temperature0 = <0>;
+		mediatek,temperature1 = <1>;
+		mediatek,adc_fdd_rf_params_dynamic_custom_ch = <12>;
+		status = "okay";
+	};
+};
 };

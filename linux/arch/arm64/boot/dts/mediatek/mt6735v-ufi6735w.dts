@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * WwR 4G-IoT / MT6735V portable WiFi
+ * ufi6735w / MT6735M 4G portable WiFi
  *
  * Mainline bring-up DTS: UART0 + eMMC + microSD + USB only.
  * Display, touch, modem, CONNSYS/WiFi and BT are intentionally omitted.
@@ -11,14 +11,14 @@
 
 /dts-v1/;
 
-#include "mt6735.dtsi"
+#include "mt6735m.dtsi"
 #include "mt6328.dtsi"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pinctrl/mediatek,mt6735-pinctrl.h>
 
 / {
-	model = "WwR 4G-IoT (MT6735V)";
+	model = "ufi6735w (MT6735M 4G portable WiFi)";
 	compatible = "wwr,4g-iot", "mediatek,mt6735";
 
 	aliases {
@@ -80,7 +80,7 @@
 
 	dbgapb_base@1011a000 {
 		compatible = "mediatek,dbgapb_base";
-		reg = <0 0x1011a000 0 0x1000>;
+		reg = <0 0x1011a000 0 0x100>;
 	};
 
 	MD1_SIM1_HOT_PLUG_EINT@0 {
@@ -135,6 +135,10 @@
 	status = "okay";
 };
 
+&consys {
+	memory-region = <&consys_mem_wwr>;
+};
+
 &mmc0 {
 	status = "okay";
 
@@ -177,18 +181,6 @@
 
 		pins-tx {
 			pinmux = <PINMUX_GPIO75__FUNC_UTXD0>;
-		};
-	};
-
-	/* SPM AP-BSI pads for CONNSYS: keep this in the base DTB so the
-	 * BT/WiFi overlays only add fixups, not new symbols. */
-	consys_spm_bsi: consys-spm-bsi-pins {
-		pins-cmd-dat {
-			pinmux = <PINMUX_GPIO110__FUNC_SPM_BSI_EN>,
-				 <PINMUX_GPIO111__FUNC_SPM_BSI_CLK>,
-				 <PINMUX_GPIO112__FUNC_SPM_BSI_D2>,
-				 <PINMUX_GPIO113__FUNC_SPM_BSI_D1>,
-				 <PINMUX_GPIO114__FUNC_SPM_BSI_D0>;
 		};
 	};
 
@@ -236,7 +228,6 @@
 &smi_larb0 { status = "disabled"; };
 &smi_larb1 { status = "disabled"; };
 &smi_larb2 { status = "disabled"; };
-&smi_larb3 { status = "disabled"; };
 
 &mt6328_clkbuf {
 	mediatek,clkbuf-config = <2 1 1 1>;

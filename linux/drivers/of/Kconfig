@@ -113,24 +113,6 @@ config OF_OVERLAY
 	  While this option is selected automatically when needed, you can
 	  enable it manually to improve device tree unit test coverage.
 
-config OF_DTBO_LOADER
-	bool "Load a DTBO from a GPT partition at boot"
-	depends on OF_OVERLAY && BLOCK
-	default n
-	help
-	  Read a device-tree overlay (DTBO) from a GPT partition and apply it
-	  with of_overlay_fdt_apply().
-
-	  The partition name defaults to "dtbo"; it can be changed with the
-	  dtbo_part= kernel parameter.  A block device name/path such as
-	  dtbo_part=/dev/mmcblk0p20 is also accepted.
-
-	  The overlay is applied at late_initcall(), after the eMMC block
-	  device has been registered.  It can add nodes and change properties
-	  used by drivers that have not probed yet, but it cannot re-probe
-	  devices such as MMC/UART that have already been initialized.  Use
-	  the bootloader for overlays that must affect those devices.
-
 config OF_OVERLAY_KUNIT_TEST
 	tristate "Device Tree overlay KUnit tests" if !KUNIT_ALL_TESTS
 	depends on KUNIT

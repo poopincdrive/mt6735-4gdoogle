@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6735-btcvsd.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6735/MT6625L Bluetooth SCO CVSD hardware
+
+description:
+  Hardware voice (CVSD) interface between the MT6625L Bluetooth baseband and
+  the AP audio subsystem, exposed to userspace through /dev/ebc.
+
+maintainers:
+  - poopincdrive <poopincdrive@users.noreply.github.com>
+
+properties:
+  compatible:
+    const: mediatek,audio_bt_cvsd
+
+  reg:
+    items:
+      - description: INFRA register block
+      - description: BTSYS PKV register block
+      - description: BTSYS SRAM2 register block
+
+  interrupts:
+    maxItems: 1
+
+  offset:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    items:
+      - description: INFRA misc offset
+      - description: BTSYS CVSD mask offset
+      - description: CVSD MCU read offset
+      - description: CVSD MCU write offset
+      - description: CVSD packet indicator offset
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - offset
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    btcvsd@10000000 {
+        compatible = "mediatek,audio_bt_cvsd";
+        offset = <0x700 0x800 0xfd0 0xfd4 0xfd8>;
+        reg = <0 0x10000000 0 0x1000>,
+              <0 0x18000000 0 0x10000>,
+              <0 0x18080000 0 0x8000>;
+        interrupts = <GIC_SPI 228 IRQ_TYPE_LEVEL_LOW>;
+    };

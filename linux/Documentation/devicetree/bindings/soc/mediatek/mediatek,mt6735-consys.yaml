@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6735-consys.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6735 CONNSYS/WMT shared connectivity block
+
+description:
+  Shared control, clock and power block for the MT6625L WiFi/Bluetooth/GPS
+  combo (WMT/STP). It owns the CONNSYS EMI shared-memory region and the
+  PMIC LDO/clock-buffer supplies used by the combo chip.
+
+maintainers:
+  - poopincdrive <poopincdrive@users.noreply.github.com>
+
+properties:
+  compatible:
+    items:
+      - const: mediatek,mt6735m-consys
+      - const: mediatek,mt6735-consys
+
+  reg:
+    items:
+      - description: CONNSYS MCU base
+      - description: AP reset-generation unit (RGU) base
+      - description: top clock generator base
+      - description: SPM base
+
+  interrupts:
+    items:
+      - description: CONNSYS/WMT interrupt
+      - description: BGF interrupt
+
+  power-domains:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: CONNSYS MCU bus clock
+      - description: CONNSYS bus clock
+      - description: CONNSYS 26 MHz clock buffer from the PMIC
+
+  clock-names:
+    items:
+      - const: conn
+      - const: bus
+      - const: clkbuf_conn
+
+  pinctrl-names:
+    const: default
+
+  pinctrl-0:
+    maxItems: 1
+
+  vcn18-supply:
+    description: 1.8V combo supply
+  vcn28-supply:
+    description: 2.8V combo/RF supply
+  vcn33_bt-supply:
+    description: 3.3V Bluetooth supply
+  vcn33_wifi-supply:
+    description: 3.3V WiFi supply
+
+  memory-region:
+    maxItems: 1
+    description: Reserved CONNSYS EMI shared-memory region
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - power-domains
+  - clocks
+  - clock-names
+  - memory-region
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/clock/mediatek,mt6735-infracfg.h>
+    #include <dt-bindings/power/mt6735-power.h>
+    consys@18070000 {
+        compatible = "mediatek,mt6735m-consys", "mediatek,mt6735-consys";
+        reg = <0 0x18070000 0 0x200>, <0 0x10212000 0 0x100>,
+              <0 0x10000000 0 0x2000>, <0 0x10006000 0 0x1000>;
+        interrupts = <GIC_SPI 227 IRQ_TYPE_LEVEL_LOW>,
+                     <GIC_SPI 225 IRQ_TYPE_LEVEL_LOW>;
+        power-domains = <&spm MT6735_POWER_DOMAIN_CONN>;
+        clocks = <&infracfg CLK_INFRA_CONNMCU_BUS>,
+                 <&infracfg CLK_INFRA_CONNMCU_BUS>,
+                 <&clkbuf 1>;
+        clock-names = "conn", "bus", "clkbuf_conn";
+    };

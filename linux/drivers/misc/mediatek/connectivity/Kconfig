@@ -7,8 +7,7 @@ config MTK_COMBO
 	default m
 	help
 	  This enables the ported MediaTek MT6735 connectivity combo core
-	  drivers: BTIF, WMT/STP, the HCI bridge, the WiFi control node and
-	  the BT/WiFi device-tree overlay loaders.
+	  drivers: BTIF, WMT/STP, the HCI bridge and the WiFi control node.
 
 	  To compile these drivers as modules, choose M here.
 
@@ -18,7 +17,7 @@ config MTK_COMBO_WIFI
 	default m
 	help
 	  This enables the ported MediaTek MT6625/MT6735 WLAN gen2 driver
-	  (wlan_gen2) and its device-tree overlay loader.
+	  (wlan_gen2).
 
 	  To compile this driver as a module, choose M here.
 
