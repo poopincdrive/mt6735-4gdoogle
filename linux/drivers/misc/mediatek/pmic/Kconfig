@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "MediaTek MT6735 PMIC support"
+
+config MTK_PMIC_PWRC
+	tristate "MediaTek MT6328 PMIC poweroff/restart driver"
+	depends on ARCH_MEDIATEK && MFD_MT6397
+	default m
+	help
+	  Ported MediaTek MT6328 PMIC poweroff/restart driver.  Registers
+	  system poweroff and restart handlers backed by the PMIC RTC and
+	  the MT6735 watchdog reset sequence.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called mt6328-pwrc.
+
+config MTK_PMIC_CLKBUF
+	tristate "MediaTek MT6328 PMIC 26M clock buffer driver"
+	depends on ARCH_MEDIATEK && MFD_MT6397 && COMMON_CLK
+	default m
+	help
+	  Ported MediaTek MT6328 PMIC clock buffer driver.  Exposes the
+	  four 26M PMIC clock buffers as common clock framework clocks and
+	  controls the software-programmable buffers through the SPM
+	  AP-BSI/MDBSI interface.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called mt6328-clkbuf.
+
+config MTK_PMIC_CHARGER
+	tristate "MediaTek MT6328 PMIC charger driver"
+	depends on ARCH_MEDIATEK && MFD_MT6397 && POWER_SUPPLY
+	default m
+	help
+	  Ported MediaTek MT6328 PMIC charger driver.  Exposes the USB and
+	  battery power_supply devices, performs BC1.1 charger detection
+	  and handles PMIC charger watchdog/voltage-limit maintenance.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called mt6328-charger.
+
+endmenu
