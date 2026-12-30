@@ -1371,7 +1371,9 @@ VOID rsnGenerateRSNIE(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
 		    (eNetworkId == NETWORK_TYPE_P2P_INDEX) && (kalP2PGetCcmpCipher(prAdapter->prGlueInfo))) ||
 #endif
 #if CFG_ENABLE_BT_OVER_WIFI
-		   (eNetworkId == NETWORK_TYPE_BOW_INDEX) ||
+		   ((eNetworkId == NETWORK_TYPE_BOW_INDEX) &&
+		    (prAdapter->rWifiVar.arBssInfo[eNetworkId].fgIsProtection ||
+		     prAdapter->rWifiVar.arBssInfo[eNetworkId].eCurrentOPMode == OP_MODE_BOW)) ||
 #endif
 		   (eNetworkId == NETWORK_TYPE_AIS_INDEX /* prCurrentBss->fgIERSN */  &&
 		    ((prAdapter->rWifiVar.rConnSettings.eAuthMode == AUTH_MODE_WPA2) ||

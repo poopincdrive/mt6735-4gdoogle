@@ -789,7 +789,8 @@ VOID nicCmdEventQueryAddress(IN P_ADAPTER_T prAdapter, IN P_CMD_INFO_T prCmdInfo
 
 #if CFG_ENABLE_BT_OVER_WIFI
 	COPY_MAC_ADDR(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX].aucOwnMacAddr,
-		      prAdapter->rWifiVar.aucDeviceAddress);
+		      prAdapter->rWifiVar.aucMacAddress);
+	prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX].aucOwnMacAddr[0] ^= 0x06;
 #endif
 
 #if CFG_TEST_WIFI_DIRECT_GO
@@ -801,6 +802,9 @@ VOID nicCmdEventQueryAddress(IN P_ADAPTER_T prAdapter, IN P_CMD_INFO_T prCmdInfo
 #endif
 
 	kalUpdateMACAddress(prAdapter->prGlueInfo, prAdapter->rWifiVar.aucMacAddress);
+#if CFG_ENABLE_BT_OVER_WIFI
+	kalBss2UpdateMACAddress(prAdapter->prGlueInfo, prAdapter->rWifiVar.aucMacAddress);
+#endif
 
 }
 

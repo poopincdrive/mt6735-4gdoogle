@@ -2255,7 +2255,11 @@ VOID scanReportBss2Cfg80211(IN P_ADAPTER_T prAdapter, IN ENUM_BSS_TYPE_T eBSSTyp
 
 			if ((prBssDesc->eBSSType == eBSSType)
 #if CFG_ENABLE_WIFI_DIRECT
-			    || ((eBSSType == BSS_TYPE_P2P_DEVICE) && (prBssDesc->fgIsP2PReport == TRUE))
+			    || ((eBSSType == BSS_TYPE_P2P_DEVICE) &&
+				((prBssDesc->fgIsP2PReport == TRUE) ||
+				 ((prBssDesc->eBSSType == BSS_TYPE_INFRASTRUCTURE) &&
+				  (prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_P2P_INDEX].eCurrentOPMode ==
+				   OP_MODE_INFRASTRUCTURE))))
 #endif
 			    ) {
 
@@ -2278,15 +2282,20 @@ VOID scanReportBss2Cfg80211(IN P_ADAPTER_T prAdapter, IN ENUM_BSS_TYPE_T eBSSTyp
 					}
 				} else {
 #if CFG_ENABLE_WIFI_DIRECT
-					if (prBssDesc->fgIsP2PReport == TRUE) {
+					if ((prBssDesc->fgIsP2PReport == TRUE) ||
+					    ((prBssDesc->eBSSType == BSS_TYPE_INFRASTRUCTURE) &&
+					     (prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_P2P_INDEX].eCurrentOPMode ==
+					      OP_MODE_INFRASTRUCTURE))) {
 #endif
-						rChannelInfo.ucChannelNum = prBssDesc->ucChannelNum;
-						rChannelInfo.eBand = prBssDesc->eBand;
+						if (prBssDesc->u2RawLength != 0) {
+							rChannelInfo.ucChannelNum = prBssDesc->ucChannelNum;
+							rChannelInfo.eBand = prBssDesc->eBand;
 
-						kalP2PIndicateBssInfo(prAdapter->prGlueInfo,
-								      (PUINT_8) prBssDesc->aucRawBuf,
-								      prBssDesc->u2RawLength,
-								      &rChannelInfo, RCPI_TO_dBm(prBssDesc->ucRCPI));
+							kalP2PIndicateBssInfo(prAdapter->prGlueInfo,
+									      (PUINT_8) prBssDesc->aucRawBuf,
+									      prBssDesc->u2RawLength,
+									      &rChannelInfo, RCPI_TO_dBm(prBssDesc->ucRCPI));
+						}
 
 						/* do not clear it then we can pass the bss in Specific report */
 						/* kalMemZero(prBssDesc->aucRawBuf,CFG_RAW_BUFFER_SIZE); */

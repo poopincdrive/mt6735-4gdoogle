@@ -1693,6 +1693,34 @@ WLAN_STATUS assocProcessRxAssocReqFrame(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T 
 				      u2IELength + (prStaRec->fgIsReAssoc ? 10 : 4), prStaRec->fgIsReAssoc);
 	}
 #endif
+#if CFG_ENABLE_BT_OVER_WIFI
+	if (IS_STA_IN_BOW(prStaRec)) {
+		PUINT_8 cp = (PUINT_8) &prAssocReqFrame->u2CapInfo;
+		P_UINT_8 prNewAssocReqIe = NULL;
+
+		if (u2IELength) {
+			prNewAssocReqIe = kalMemAlloc(u2IELength, VIR_MEM_TYPE);
+			if (NULL == prNewAssocReqIe) {
+				DBGLOG(AIS, WARN, "allocate memory for BSS2 (Re)assocReqIe fail!\n");
+				u2StatusCode = STATUS_CODE_INVALID_INFO_ELEMENT;
+				return WLAN_RESULT_FAILURE;
+			}
+		}
+		if (prStaRec->fgIsReAssoc)
+			cp += 10;
+		else
+			cp += 4;
+		if (prStaRec->pucAssocReqIe) {
+			kalMemFree(prStaRec->pucAssocReqIe, VIR_MEM_TYPE, prStaRec->u2AssocReqIeLen);
+			prStaRec->pucAssocReqIe = NULL;
+		}
+		prStaRec->u2AssocReqIeLen = u2IELength;
+		if (u2IELength) {
+			prStaRec->pucAssocReqIe = prNewAssocReqIe;
+			kalMemCopy(prStaRec->pucAssocReqIe, cp, u2IELength);
+		}
+	}
+#endif
 
 	*pu2StatusCode = u2StatusCode;
 

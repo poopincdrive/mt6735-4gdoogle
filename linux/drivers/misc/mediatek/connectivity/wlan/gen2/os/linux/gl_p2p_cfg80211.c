@@ -869,6 +869,16 @@ int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev)
 
 		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_stop_ap.\n");
 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
+		if (!prGlueInfo || !prGlueInfo->prAdapter) {
+			i4Rslt = -ENODEV;
+			break;
+		}
+		if (READ_ONCE(g_u4HaltFlag) || kalIsResetting() ||
+		    (READ_ONCE(prGlueInfo->ulFlag) & GLUE_FLAG_HALT)) {
+			DBGLOG(P2P, INFO, "skip P2P stop_ap during teardown\n");
+			i4Rslt = 0;
+			break;
+		}
 
 		/* Switch OP MOde. */
 		prP2pSwitchMode = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_SWITCH_OP_MODE_T));

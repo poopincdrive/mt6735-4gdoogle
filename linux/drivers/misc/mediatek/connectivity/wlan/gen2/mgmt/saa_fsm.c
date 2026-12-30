@@ -1163,8 +1163,18 @@ WLAN_STATUS saaFsmRunEventRxDeauth(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwR
 		}
 #endif
 #if CFG_ENABLE_BT_OVER_WIFI
-		else if (IS_STA_IN_BOW(prStaRec))
-			bowRunEventRxDeAuth(prAdapter, prStaRec, prSwRfb);
+		else if (IS_STA_IN_BOW(prStaRec)) {
+			if (bss2ApIsActive()) {
+				P_BSS_INFO_T prBss2 =
+				    &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+
+				if (authProcessRxDeauthFrame(prSwRfb, prBss2->aucBSSID,
+							     &prStaRec->u2ReasonCode) == WLAN_RESULT_SUCCESS)
+					bss2ApStaDisconnect(prAdapter, prStaRec);
+			} else {
+				bowRunEventRxDeAuth(prAdapter, prStaRec, prSwRfb);
+			}
+		}
 #endif
 		else
 			ASSERT(0);
@@ -1255,8 +1265,16 @@ WLAN_STATUS saaFsmRunEventRxDisassoc(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prS
 #endif
 #if CFG_ENABLE_BT_OVER_WIFI
 		else if (IS_STA_IN_BOW(prStaRec)) {
-			/* Do nothing */
-			/* TODO(Kevin) */
+			if (bss2ApIsActive()) {
+				P_BSS_INFO_T prBss2 =
+				    &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+
+				if (assocProcessRxDisassocFrame(prAdapter, prSwRfb,
+								prBss2->aucBSSID,
+								&prStaRec->u2ReasonCode) ==
+				    WLAN_RESULT_SUCCESS)
+					bss2ApStaDisconnect(prAdapter, prStaRec);
+			}
 		}
 #endif
 		else

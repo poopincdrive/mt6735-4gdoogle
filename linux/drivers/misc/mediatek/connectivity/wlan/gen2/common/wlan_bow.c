@@ -339,6 +339,18 @@ static UINT_32 g_u4LinkCount;
 static UINT_32 g_u4Beaconing;
 static BOW_TABLE_T arBowTable[CFG_BOW_PHYSICAL_LINK_NUM];
 
+/* Hostapd AP state for BSS2 (NETWORK_TYPE_BOW_INDEX / nettype 2). */
+typedef struct _BSS2_AP_INFO_T {
+	BOOLEAN fgIsActive;
+	BOOLEAN fgChannelRequested;
+	BOOLEAN fgChannelGranted;
+	UINT_8 ucSeqNumOfChReq;
+} BSS2_AP_INFO_T;
+static BSS2_AP_INFO_T g_rBss2ApInfo;
+static VOID bss2ApStartOnGrant(IN P_ADAPTER_T prAdapter);
+static VOID bss2ApStartBeaconing(IN P_ADAPTER_T prAdapter, IN P_BSS_INFO_T prBssInfo);
+static VOID bss2ApStopBeaconing(IN P_ADAPTER_T prAdapter);
+
 /******************************************************************************
 *                           P R I V A T E   D A T A
 *******************************************************************************
@@ -1990,6 +2002,15 @@ BOOLEAN bowValidateProbeReq(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb, OUT
 	}			/* end of IE_FOR_EACH */
 
 	/* 4 <2> Check network conditions */
+	if (g_rBss2ApInfo.fgIsActive && prBssInfo->fgIsNetActive &&
+	    prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT) {
+		if ((!prIeSsid) || (prIeSsid->ucLength == 0) ||
+		    EQUAL_SSID(prBssInfo->aucSSID, prBssInfo->ucSSIDLen,
+			       prIeSsid->aucSSID, prIeSsid->ucLength))
+			fgReplyProbeResp = TRUE;
+		return fgReplyProbeResp;
+	}
+
 	/*If BoW AP is beaconing */
 	if (prBssInfo->eCurrentOPMode == OP_MODE_BOW && g_u4Beaconing > 0) {
 
@@ -2987,6 +3008,15 @@ VOID bowRunEventChGrant(IN P_ADAPTER_T prAdapter, IN P_MSG_HDR_T prMsgHdr)
 
 	/* 1. free message */
 	cnmMemFree(prAdapter, prMsgHdr);
+
+	if (g_rBss2ApInfo.fgIsActive && g_rBss2ApInfo.fgChannelRequested &&
+	    g_rBss2ApInfo.ucSeqNumOfChReq == ucTokenID) {
+		g_rBss2ApInfo.fgChannelGranted = TRUE;
+		g_rBss2ApInfo.fgChannelRequested = FALSE;
+		bss2ApStartOnGrant(prAdapter);
+		return;
+	}
+
 	prBowFsmInfo->fgIsChannelGranted = TRUE;
 
 #if CFG_BOW_TEST
@@ -3438,6 +3468,477 @@ BOOLEAN bowSetBowTableState(IN P_ADAPTER_T prAdapter, IN UINT_8 aucPeerAddress[6
 		return TRUE;
 	}
 	return FALSE;
+}
+
+/*----------------------------------------------------------------------------*/
+/* BSS2 hostapd AP implementation (NETWORK_TYPE_BOW_INDEX / nettype 2)        */
+/*----------------------------------------------------------------------------*/
+
+BOOLEAN bss2ApIsActive(VOID)
+{
+	return g_rBss2ApInfo.fgIsActive;
+}
+
+BOOLEAN bss2ApIsChannelGranted(VOID)
+{
+	return g_rBss2ApInfo.fgChannelGranted;
+}
+
+static VOID bss2ApStartBeaconing(IN P_ADAPTER_T prAdapter, IN P_BSS_INFO_T prBssInfo)
+{
+	P_BOW_FSM_INFO_T prBowFsmInfo = &(prAdapter->rWifiVar.rBowFsmInfo);
+
+	prBowFsmInfo->u2BeaconInterval = (UINT_16) TU_TO_MSEC(
+	    prBssInfo->u2BeaconInterval ? prBssInfo->u2BeaconInterval : DOT11_BEACON_PERIOD_DEFAULT);
+	if (!prBowFsmInfo->u2BeaconInterval)
+		prBowFsmInfo->u2BeaconInterval = TU_TO_MSEC(DOT11_BEACON_PERIOD_DEFAULT);
+	GLUE_INC_REF_CNT(g_u4LinkCount);
+	g_u4Beaconing = 1;
+	cnmTimerInitTimer(prAdapter, &prBowFsmInfo->rStartingBeaconTimer,
+			  (PFN_MGMT_TIMEOUT_FUNC) bowSendBeacon, (ULONG) NULL);
+	bssSendBeaconProbeResponse(prAdapter, NETWORK_TYPE_BOW_INDEX, NULL, 0);
+	cnmTimerStartTimer(prAdapter, &prBowFsmInfo->rStartingBeaconTimer,
+			   prBowFsmInfo->u2BeaconInterval);
+}
+
+static VOID bss2ApStopBeaconing(IN P_ADAPTER_T prAdapter)
+{
+	P_BOW_FSM_INFO_T prBowFsmInfo = &(prAdapter->rWifiVar.rBowFsmInfo);
+	P_GLUE_INFO_T prGlueInfo = prAdapter->prGlueInfo;
+	BOOLEAN fgTeardown = READ_ONCE(g_u4HaltFlag) || kalIsResetting() ||
+		(prGlueInfo && (READ_ONCE(prGlueInfo->ulFlag) & GLUE_FLAG_HALT));
+
+	if (g_u4Beaconing != 0) {
+		if (!fgTeardown)
+			cnmTimerStopTimer(prAdapter, &prBowFsmInfo->rStartingBeaconTimer);
+		g_u4Beaconing = 0;
+	}
+	if (g_u4LinkCount > 0)
+		g_u4LinkCount = 0;
+}
+
+static VOID bss2ApStartOnGrant(IN P_ADAPTER_T prAdapter)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+	PARAM_MAC_ADDRESS aucMac;
+
+	prBssInfo->eCurrentOPMode = OP_MODE_ACCESS_POINT;
+	prBssInfo->eIntendOPMode = OP_MODE_NUM;
+	SET_NET_ACTIVE(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	SET_NET_PWR_STATE_ACTIVE(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	if (prBssInfo->eBand == BAND_5G) {
+		prBssInfo->ucPhyTypeSet = prAdapter->rWifiVar.ucAvailablePhyTypeSet & PHY_TYPE_SET_802_11AN;
+		prBssInfo->ucConfigAdHocAPMode = AP_MODE_11A;
+	} else {
+		prBssInfo->ucPhyTypeSet = prAdapter->rWifiVar.ucAvailablePhyTypeSet & PHY_TYPE_SET_802_11BGN;
+		prBssInfo->ucConfigAdHocAPMode = AP_MODE_MIXED_11BG;
+	}
+	prBssInfo->ucNonHTBasicPhyType =
+	    (UINT_8) rNonHTApModeAttributes[prBssInfo->ucConfigAdHocAPMode].ePhyTypeIndex;
+	prBssInfo->u2BSSBasicRateSet =
+	    rNonHTApModeAttributes[prBssInfo->ucConfigAdHocAPMode].u2BSSBasicRateSet;
+	prBssInfo->u2OperationalRateSet =
+	    rNonHTPhyAttributes[prBssInfo->ucNonHTBasicPhyType].u2SupportedRateSet;
+	rateGetDataRatesFromRateSet(prBssInfo->u2OperationalRateSet, prBssInfo->u2BSSBasicRateSet,
+				    prBssInfo->aucAllSupportedRates, &prBssInfo->ucAllSupportedRatesLen);
+	prBssInfo->u2ATIMWindow = 0;
+	prBssInfo->ucBeaconTimeoutCount = 0;
+
+	/* Distinct locally-administered BSSID: aucMacAddress ^ 0x06 (P2P uses ^ 0x02) */
+	COPY_MAC_ADDR(aucMac, prAdapter->rWifiVar.aucMacAddress);
+	aucMac[0] ^= 0x06;
+	COPY_MAC_ADDR(prBssInfo->aucOwnMacAddr, aucMac);
+	COPY_MAC_ADDR(prBssInfo->aucBSSID, aucMac);
+
+	prBssInfo->fgIsBeaconActivated = TRUE;
+	prBssInfo->fgIsNetAbsent = FALSE;
+	bssInitForAP(prAdapter, prBssInfo, FALSE);
+	nicQmUpdateWmmParms(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	rlmBssInitForAPandIbss(prAdapter, prBssInfo);
+	if (!prBssInfo->prBeacon) {
+		prBssInfo->prBeacon = cnmMgtPktAlloc(prAdapter,
+						     OFFSET_OF(WLAN_BEACON_FRAME_T, aucInfoElem[0]) +
+						     MAX_IE_LENGTH);
+		if (prBssInfo->prBeacon) {
+			prBssInfo->prBeacon->eSrc = TX_PACKET_MGMT;
+			prBssInfo->prBeacon->ucStaRecIndex = 0xFF;
+			prBssInfo->prBeacon->ucNetworkType = NETWORK_TYPE_BOW_INDEX;
+		}
+	}
+	nicUpdateBss(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	bssUpdateBeaconContent(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	nicPmIndicateBssCreated(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	bss2ApStartBeaconing(prAdapter, prBssInfo);
+	g_rBss2ApInfo.fgChannelGranted = TRUE;
+	DBGLOG(BOW, INFO, "BSS2 AP started: ch=%u band=%d ssid_len=%u\n",
+	       prBssInfo->ucPrimaryChannel, prBssInfo->eBand, prBssInfo->ucSSIDLen);
+}
+
+WLAN_STATUS
+bss2ApStartAp(IN P_ADAPTER_T prAdapter, IN PUINT_8 pucSsid, IN UINT_8 ucSsidLen,
+	      IN UINT_8 ucChannel, IN ENUM_BAND_T eBand, IN UINT_16 u2BeaconInterval,
+	      IN UINT_8 ucDtimPeriod, IN UINT_8 ucHiddenSsidType, IN BOOLEAN fgIsProtection,
+	      IN UINT_32 u4GroupCipher, IN UINT_32 u4PairwiseCipher, IN UINT_32 u4AkmSuite)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+	P_MSG_CH_REQ_T prMsgChReq;
+	PARAM_MAC_ADDRESS aucMac;
+
+	if (g_rBss2ApInfo.fgIsActive)
+		return WLAN_RESULT_FAILURE;
+
+	BSS_INFO_INIT(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	prBssInfo->ucNetTypeIndex = NETWORK_TYPE_BOW_INDEX;
+	COPY_SSID(prBssInfo->aucSSID, prBssInfo->ucSSIDLen, pucSsid, ucSsidLen);
+	prBssInfo->ucPrimaryChannel = ucChannel;
+	prBssInfo->eBand = eBand;
+	prBssInfo->eBssSCO = CHNL_EXT_SCN;
+	prBssInfo->u2BeaconInterval = u2BeaconInterval ? u2BeaconInterval : DOT11_BEACON_PERIOD_DEFAULT;
+	prBssInfo->ucDTIMPeriod = ucDtimPeriod ? ucDtimPeriod : DOT11_DTIM_PERIOD_DEFAULT;
+	prBssInfo->eHiddenSsidType = ucHiddenSsidType;
+	prBssInfo->fgIsProtection = fgIsProtection ? TRUE : FALSE;
+	prBssInfo->u4RsnSelectedGroupCipher = u4GroupCipher;
+	prBssInfo->u4RsnSelectedPairwiseCipher = u4PairwiseCipher;
+	prBssInfo->u4RsnSelectedAKMSuite = u4AkmSuite;
+	prBssInfo->u2RsnSelectedCapInfo = 0;
+
+	COPY_MAC_ADDR(aucMac, prAdapter->rWifiVar.aucMacAddress);
+	aucMac[0] ^= 0x06;
+	COPY_MAC_ADDR(prBssInfo->aucOwnMacAddr, aucMac);
+	COPY_MAC_ADDR(prBssInfo->aucBSSID, aucMac);
+
+	prBssInfo->eCurrentOPMode = OP_MODE_ACCESS_POINT;
+	prBssInfo->eIntendOPMode = OP_MODE_ACCESS_POINT;
+	prBssInfo->eConnectionState = PARAM_MEDIA_STATE_CONNECTED;
+	SET_NET_ACTIVE(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	nicActivateNetwork(prAdapter, NETWORK_TYPE_BOW_INDEX);
+
+	g_rBss2ApInfo.fgIsActive = TRUE;
+	g_rBss2ApInfo.fgChannelGranted = FALSE;
+	g_rBss2ApInfo.fgChannelRequested = TRUE;
+	g_rBss2ApInfo.ucSeqNumOfChReq++;
+
+	prMsgChReq = (P_MSG_CH_REQ_T) cnmMemAlloc(prAdapter, RAM_TYPE_MSG, sizeof(MSG_CH_REQ_T));
+	if (!prMsgChReq) {
+		g_rBss2ApInfo.fgIsActive = FALSE;
+		g_rBss2ApInfo.fgChannelRequested = FALSE;
+		return WLAN_RESULT_FAILURE;
+	}
+	kalMemZero(prMsgChReq, sizeof(MSG_CH_REQ_T));
+	prMsgChReq->rMsgHdr.eMsgId = MID_MNY_CNM_CH_REQ;
+	prMsgChReq->ucNetTypeIndex = NETWORK_TYPE_BOW_INDEX;
+	prMsgChReq->ucTokenID = g_rBss2ApInfo.ucSeqNumOfChReq;
+	prMsgChReq->ucPrimaryChannel = ucChannel;
+	prMsgChReq->eRfSco = CHNL_EXT_SCN;
+	prMsgChReq->eRfBand = eBand;
+	prMsgChReq->eReqType = CH_REQ_TYPE_JOIN;
+	prMsgChReq->u4MaxInterval = 0;
+	mboxSendMsg(prAdapter, MBOX_ID_0, (P_MSG_HDR_T) prMsgChReq, MSG_SEND_METHOD_BUF);
+	DBGLOG(BOW, INFO, "BSS2 AP start request: ch=%u band=%d\n", ucChannel, eBand);
+	return WLAN_RESULT_SUCCESS;
+}
+
+VOID bss2ApStopAp(IN P_ADAPTER_T prAdapter)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+	P_GLUE_INFO_T prGlueInfo = prAdapter->prGlueInfo;
+	BOOLEAN fgTeardown = READ_ONCE(g_u4HaltFlag) || kalIsResetting() ||
+		(prGlueInfo && (READ_ONCE(prGlueInfo->ulFlag) & GLUE_FLAG_HALT));
+
+	if (!g_rBss2ApInfo.fgIsActive && prBssInfo->eCurrentOPMode != OP_MODE_ACCESS_POINT)
+		return;
+
+	if (!fgTeardown && (g_rBss2ApInfo.fgChannelGranted || g_rBss2ApInfo.fgChannelRequested)) {
+		P_MSG_CH_ABORT_T prMsgChAbort;
+
+		g_rBss2ApInfo.fgChannelGranted = FALSE;
+		g_rBss2ApInfo.fgChannelRequested = FALSE;
+		prMsgChAbort = (P_MSG_CH_ABORT_T) cnmMemAlloc(prAdapter, RAM_TYPE_MSG, sizeof(MSG_CH_ABORT_T));
+		if (prMsgChAbort) {
+			kalMemZero(prMsgChAbort, sizeof(MSG_CH_ABORT_T));
+			prMsgChAbort->rMsgHdr.eMsgId = MID_MNY_CNM_CH_ABORT;
+			prMsgChAbort->ucNetTypeIndex = NETWORK_TYPE_BOW_INDEX;
+			prMsgChAbort->ucTokenID = g_rBss2ApInfo.ucSeqNumOfChReq;
+			mboxSendMsg(prAdapter, MBOX_ID_0, (P_MSG_HDR_T) prMsgChAbort, MSG_SEND_METHOD_BUF);
+		}
+	}
+
+	bss2ApStopBeaconing(prAdapter);
+	if (prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT) {
+		if (!fgTeardown)
+			nicPmIndicateBssAbort(prAdapter, NETWORK_TYPE_BOW_INDEX);
+		rlmBssAborted(prAdapter, prBssInfo);
+	}
+	if (prBssInfo->prBeacon) {
+		cnmMgtPktFree(prAdapter, prBssInfo->prBeacon);
+		prBssInfo->prBeacon = NULL;
+	}
+	g_rBss2ApInfo.fgIsActive = FALSE;
+	g_rBss2ApInfo.fgChannelGranted = FALSE;
+	g_rBss2ApInfo.fgChannelRequested = FALSE;
+	BSS_INFO_INIT(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	SET_NET_PWR_STATE_IDLE(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	if (!fgTeardown)
+		nicDeactivateNetwork(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	UNSET_NET_ACTIVE(prAdapter, NETWORK_TYPE_BOW_INDEX);
+	DBGLOG(BOW, INFO, "BSS2 AP stopped%s\n", fgTeardown ? " (teardown)" : "");
+}
+
+BOOLEAN
+bss2ApValidateAuth(IN P_ADAPTER_T prAdapter,
+		   IN P_SW_RFB_T prSwRfb, OUT PP_STA_RECORD_T pprStaRec, OUT PUINT_16 pu2StatusCode)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+	P_STA_RECORD_T prStaRec = NULL;
+	P_WLAN_AUTH_FRAME_T prAuthFrame = (P_WLAN_AUTH_FRAME_T) prSwRfb->pvHeader;
+
+	*pu2StatusCode = STATUS_CODE_REQ_DECLINED;
+
+	if (!g_rBss2ApInfo.fgIsActive || !prBssInfo->fgIsNetActive ||
+	    prBssInfo->eCurrentOPMode != OP_MODE_ACCESS_POINT)
+		return FALSE;
+
+	prStaRec = cnmGetStaRecByAddress(prAdapter, NETWORK_TYPE_BOW_INDEX, prAuthFrame->aucSrcAddr);
+	if (!prStaRec) {
+		prStaRec = cnmStaRecAlloc(prAdapter, NETWORK_TYPE_BOW_INDEX);
+		if (!prStaRec) {
+			*pu2StatusCode = STATUS_CODE_ASSOC_DENIED_AP_OVERLOAD;
+			return TRUE;
+		}
+		COPY_MAC_ADDR(prStaRec->aucMacAddr, prAuthFrame->aucSrcAddr);
+		prSwRfb->ucStaRecIdx = prStaRec->ucIndex;
+		prStaRec->u2BSSBasicRateSet = prBssInfo->u2BSSBasicRateSet;
+		prStaRec->u2DesiredNonHTRateSet = prBssInfo->u2OperationalRateSet;
+		prStaRec->u2OperationalRateSet = prBssInfo->u2OperationalRateSet;
+		prStaRec->ucPhyTypeSet = prBssInfo->ucPhyTypeSet;
+		prStaRec->ucDesiredPhyTypeSet = prBssInfo->ucPhyTypeSet;
+		prStaRec->ucNetTypeIndex = NETWORK_TYPE_BOW_INDEX;
+		cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_1);
+	} else {
+		prSwRfb->ucStaRecIdx = prStaRec->ucIndex;
+		if (prStaRec->ucStaState > STA_STATE_1) {
+			cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_1);
+			bssRemoveStaRecFromClientList(prAdapter, prBssInfo, prStaRec);
+		}
+	}
+
+	/* Same station type as AIS/P2P AP clients so the firmware TX/RX AP
+	 * paths (including BSS table selection by nettype) are used. */
+	prStaRec->eStaType = STA_TYPE_P2P_GC;
+	prStaRec->ucNetTypeIndex = NETWORK_TYPE_BOW_INDEX;
+	prStaRec->u2StatusCode = STATUS_CODE_SUCCESSFUL;
+	prStaRec->ucJoinFailureCount = 0;
+	*pprStaRec = prStaRec;
+	*pu2StatusCode = STATUS_CODE_SUCCESSFUL;
+	return TRUE;
+}
+
+BOOLEAN bss2ApValidateAssocReq(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb, OUT PUINT_16 pu2StatusCode)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+	P_STA_RECORD_T prStaRec;
+
+	*pu2StatusCode = STATUS_CODE_REQ_DECLINED;
+	prStaRec = cnmGetStaRecByIndex(prAdapter, prSwRfb->ucStaRecIdx);
+	if (!prStaRec || !prStaRec->fgIsInUse || !IS_STA_IN_BOW(prStaRec))
+		return FALSE;
+
+	prStaRec->ucRCPI = prSwRfb->prHifRxHdr->ucRcpi;
+	prStaRec->u2DesiredNonHTRateSet &= prBssInfo->u2OperationalRateSet;
+	prStaRec->ucDesiredPhyTypeSet = prStaRec->ucPhyTypeSet & prBssInfo->ucPhyTypeSet;
+	if (prStaRec->ucDesiredPhyTypeSet == 0) {
+		*pu2StatusCode = STATUS_CODE_ASSOC_DENIED_RATE_NOT_SUPPORTED;
+		return TRUE;
+	}
+	*pu2StatusCode = STATUS_CODE_SUCCESSFUL;
+	return TRUE;
+}
+
+WLAN_STATUS bss2ApRunEventAAAComplete(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+
+	bssRemoveStaRecFromClientList(prAdapter, prBssInfo, prStaRec);
+	if (prBssInfo->rStaRecOfClientList.u4NumElem >= P2P_MAXIMUM_CLIENT_COUNT)
+		return WLAN_RESULT_RESOURCES;
+	bssAddStaRecToClientList(prAdapter, prBssInfo, prStaRec);
+	prStaRec->u2AssocId = bssAssignAssocID(prStaRec);
+	cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_3);
+	return WLAN_RESULT_SUCCESS;
+}
+
+WLAN_STATUS bss2ApRunEventAAASuccess(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
+{
+	kalBss2GOStationUpdate(prAdapter->prGlueInfo, prStaRec, TRUE);
+	return WLAN_RESULT_SUCCESS;
+}
+
+VOID bss2ApStaDisconnect(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX];
+
+	if (!prStaRec || !prStaRec->fgIsInUse)
+		return;
+	bssRemoveStaRecFromClientList(prAdapter, prBssInfo, prStaRec);
+	kalBss2GOStationUpdate(prAdapter->prGlueInfo, prStaRec, FALSE);
+	cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_1);
+	cnmStaRecFree(prAdapter, prStaRec, TRUE);
+}
+
+static WLAN_STATUS
+bss2SendSetQueryCmd(IN P_ADAPTER_T prAdapter,
+			  UINT_8 ucCID,
+			  BOOLEAN fgSetQuery,
+			  BOOLEAN fgNeedResp,
+			  BOOLEAN fgIsOid,
+			  PFN_CMD_DONE_HANDLER pfCmdDoneHandler,
+			  PFN_CMD_TIMEOUT_HANDLER pfCmdTimeoutHandler,
+			  UINT_32 u4SetQueryInfoLen,
+			  PUINT_8 pucInfoBuffer, OUT PVOID pvSetQueryBuffer, IN UINT_32 u4SetQueryBufferLen)
+{
+	P_GLUE_INFO_T prGlueInfo;
+	P_CMD_INFO_T prCmdInfo;
+	P_WIFI_CMD_T prWifiCmd;
+	UINT_8 ucCmdSeqNum;
+
+	ASSERT(prAdapter);
+	prGlueInfo = prAdapter->prGlueInfo;
+	ASSERT(prGlueInfo);
+
+	prCmdInfo = cmdBufAllocateCmdInfo(prAdapter, (CMD_HDR_SIZE + u4SetQueryInfoLen));
+	if (!prCmdInfo) {
+		DBGLOG(BOW, ERROR, "Allocate CMD_INFO_T ==> FAILED.\n");
+		return WLAN_RESULT_FAILURE;
+	}
+	ucCmdSeqNum = nicIncreaseCmdSeqNum(prAdapter);
+
+	prCmdInfo->eCmdType = COMMAND_TYPE_NETWORK_IOCTL;
+	prCmdInfo->eNetworkType = NETWORK_TYPE_BOW_INDEX;
+	prCmdInfo->u2InfoBufLen = (UINT_16) (CMD_HDR_SIZE + u4SetQueryInfoLen);
+	prCmdInfo->pfCmdDoneHandler = pfCmdDoneHandler;
+	prCmdInfo->pfCmdTimeoutHandler = pfCmdTimeoutHandler;
+	prCmdInfo->fgIsOid = fgIsOid;
+	prCmdInfo->ucCID = ucCID;
+	prCmdInfo->fgSetQuery = fgSetQuery;
+	prCmdInfo->fgNeedResp = fgNeedResp;
+	prCmdInfo->fgDriverDomainMCR = FALSE;
+	prCmdInfo->ucCmdSeqNum = ucCmdSeqNum;
+	prCmdInfo->u4SetInfoLen = u4SetQueryInfoLen;
+	prCmdInfo->pvInformationBuffer = pvSetQueryBuffer;
+	prCmdInfo->u4InformationBufferLength = u4SetQueryBufferLen;
+
+	prWifiCmd = (P_WIFI_CMD_T) (prCmdInfo->pucInfoBuffer);
+	prWifiCmd->u2TxByteCount_UserPriority = prCmdInfo->u2InfoBufLen;
+	prWifiCmd->ucCID = prCmdInfo->ucCID;
+	prWifiCmd->ucSetQuery = prCmdInfo->fgSetQuery;
+	prWifiCmd->ucSeqNum = prCmdInfo->ucCmdSeqNum;
+
+	if (u4SetQueryInfoLen > 0 && pucInfoBuffer != NULL)
+		kalMemCopy(prWifiCmd->aucBuffer, pucInfoBuffer, u4SetQueryInfoLen);
+
+	kalEnqueueCommand(prGlueInfo, (P_QUE_ENTRY_T) prCmdInfo);
+	GLUE_SET_EVENT(prGlueInfo);
+	return WLAN_RESULT_PENDING;
+}
+
+WLAN_STATUS
+wlanoidSetAddBss2Key(IN P_ADAPTER_T prAdapter,
+		     IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen, OUT PUINT_32 pu4SetInfoLen)
+{
+	CMD_802_11_KEY rCmdKey;
+	P_PARAM_KEY_T prNewKey;
+
+	ASSERT(prAdapter);
+	ASSERT(pvSetBuffer);
+	ASSERT(pu4SetInfoLen);
+
+	prNewKey = (P_PARAM_KEY_T) pvSetBuffer;
+
+	if (prNewKey->u4Length > u4SetBufferLen) {
+		*pu4SetInfoLen = u4SetBufferLen;
+		return WLAN_RESULT_INVALID_LENGTH;
+	}
+	if (prNewKey->u4KeyLength > prNewKey->u4Length - OFFSET_OF(PARAM_KEY_T, aucKeyMaterial)) {
+		*pu4SetInfoLen = u4SetBufferLen;
+		return WLAN_RESULT_INVALID_DATA;
+	}
+	if (prNewKey->u4KeyIndex & 0x0fffff00)
+		return WLAN_RESULT_INVALID_DATA;
+	if ((prNewKey->u4KeyIndex & BITS(30, 31)) == IS_UNICAST_KEY) {
+		return WLAN_RESULT_INVALID_DATA;
+	} else if (!(prNewKey->u4KeyLength == CCMP_KEY_LEN) && !(prNewKey->u4KeyLength == TKIP_KEY_LEN)) {
+		return WLAN_RESULT_INVALID_DATA;
+	} else if ((prNewKey->u4KeyIndex & BITS(30, 31)) == BITS(30, 31)) {
+		if (((prNewKey->u4KeyIndex & 0xff) != 0) ||
+		    ((prNewKey->arBSSID[0] == 0xff) && (prNewKey->arBSSID[1] == 0xff) &&
+		     (prNewKey->arBSSID[2] == 0xff) && (prNewKey->arBSSID[3] == 0xff) &&
+		     (prNewKey->arBSSID[4] == 0xff) && (prNewKey->arBSSID[5] == 0xff))) {
+			return WLAN_RESULT_INVALID_DATA;
+		}
+	}
+
+	*pu4SetInfoLen = u4SetBufferLen;
+
+	kalMemZero(&rCmdKey, sizeof(CMD_802_11_KEY));
+	rCmdKey.ucAddRemove = 1;	/* add */
+	rCmdKey.ucTxKey = ((prNewKey->u4KeyIndex & IS_TRANSMIT_KEY) == IS_TRANSMIT_KEY) ? 1 : 0;
+	rCmdKey.ucKeyType = ((prNewKey->u4KeyIndex & IS_UNICAST_KEY) == IS_UNICAST_KEY) ? 1 : 0;
+	rCmdKey.ucIsAuthenticator = 1;
+	COPY_MAC_ADDR(rCmdKey.aucPeerAddr, prNewKey->arBSSID);
+	rCmdKey.ucNetType = NETWORK_TYPE_BOW_INDEX;
+	if (prNewKey->u4KeyLength == CCMP_KEY_LEN)
+		rCmdKey.ucAlgorithmId = CIPHER_SUITE_CCMP;
+	else if (prNewKey->u4KeyLength == TKIP_KEY_LEN)
+		rCmdKey.ucAlgorithmId = CIPHER_SUITE_TKIP;
+	rCmdKey.ucKeyId = (UINT_8) (prNewKey->u4KeyIndex & 0xff);
+	rCmdKey.ucKeyLen = (UINT_8) prNewKey->u4KeyLength;
+	kalMemCopy(rCmdKey.aucKeyMaterial, (PUINT_8) prNewKey->aucKeyMaterial, rCmdKey.ucKeyLen);
+
+	return bss2SendSetQueryCmd(prAdapter,
+					 CMD_ID_ADD_REMOVE_KEY,
+					 TRUE,
+					 FALSE,
+					 TRUE,
+					 nicCmdEventSetCommon,
+					 NULL,
+					 sizeof(CMD_802_11_KEY), (PUINT_8) &rCmdKey, pvSetBuffer, u4SetBufferLen);
+}
+
+WLAN_STATUS
+wlanoidSetRemoveBss2Key(IN P_ADAPTER_T prAdapter,
+			IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen, OUT PUINT_32 pu4SetInfoLen)
+{
+	CMD_802_11_KEY rCmdKey;
+	P_PARAM_REMOVE_KEY_T prRemovedKey;
+
+	ASSERT(prAdapter);
+
+	if (u4SetBufferLen < sizeof(PARAM_REMOVE_KEY_T))
+		return WLAN_RESULT_INVALID_LENGTH;
+
+	ASSERT(pvSetBuffer);
+	prRemovedKey = (P_PARAM_REMOVE_KEY_T) pvSetBuffer;
+
+	if (prRemovedKey->u4KeyIndex & IS_TRANSMIT_KEY)
+		return WLAN_RESULT_INVALID_DATA;
+	if (prRemovedKey->u4KeyIndex & BITS(8, 29))
+		return WLAN_RESULT_INVALID_DATA;
+
+	kalMemZero(&rCmdKey, sizeof(CMD_802_11_KEY));
+	rCmdKey.ucAddRemove = 0;	/* remove */
+	rCmdKey.ucIsAuthenticator = 1;
+	kalMemCopy(rCmdKey.aucPeerAddr, (PUINT_8) prRemovedKey->arBSSID, MAC_ADDR_LEN);
+	rCmdKey.ucNetType = NETWORK_TYPE_BOW_INDEX;
+	rCmdKey.ucKeyId = (UINT_8) (prRemovedKey->u4KeyIndex & 0x000000ff);
+
+	return bss2SendSetQueryCmd(prAdapter,
+					 CMD_ID_ADD_REMOVE_KEY,
+					 TRUE,
+					 FALSE,
+					 TRUE,
+					 nicCmdEventSetCommon,
+					 NULL,
+					 sizeof(CMD_802_11_KEY), (PUINT_8) &rCmdKey, pvSetBuffer, u4SetBufferLen);
 }
 
 #endif

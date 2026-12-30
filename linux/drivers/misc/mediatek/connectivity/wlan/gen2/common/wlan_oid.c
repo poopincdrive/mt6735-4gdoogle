@@ -7922,6 +7922,11 @@ wlanSendSetQueryCmd(IN P_ADAPTER_T prAdapter,
 	UINT_8 ucCmdSeqNum;
 
 	prGlueInfo = prAdapter->prGlueInfo;
+	if (!prGlueInfo || READ_ONCE(g_u4HaltFlag) ||
+	    (READ_ONCE(prGlueInfo->ulFlag) & GLUE_FLAG_HALT)) {
+		DBGLOG(OID, WARN, "Skip CID=%u while WLAN halted/resetting\n", ucCID);
+		return WLAN_RESULT_FAILURE;
+	}
 	prCmdInfo = cmdBufAllocateCmdInfo(prAdapter, (CMD_HDR_SIZE + u4SetQueryInfoLen));
 
 	DEBUGFUNC("wlanSendSetQueryCmd");

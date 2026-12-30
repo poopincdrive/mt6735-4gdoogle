@@ -501,6 +501,7 @@ p2pFuncStartGO(IN P_ADAPTER_T prAdapter,
 		/* 4 <3.4> Setup BSSID */
 		nicPmIndicateBssCreated(prAdapter, NETWORK_TYPE_P2P_INDEX);
 
+
 	} while (FALSE);
 
 }				/* p2pFuncStartGO() */

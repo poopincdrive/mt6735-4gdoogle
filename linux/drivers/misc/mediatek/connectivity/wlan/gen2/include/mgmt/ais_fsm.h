@@ -347,6 +347,7 @@ typedef struct _AIS_FSM_INFO_T {
 	BOOLEAN fgIsInfraChannelFinished;
 	BOOLEAN fgIsChannelRequested;
 	BOOLEAN fgIsChannelGranted;
+	BOOLEAN fgIsApMode;
 
 #if CFG_SUPPORT_ROAMING
 	BOOLEAN fgIsRoamingScanPending;
@@ -478,6 +479,12 @@ VOID aisFsmMergeIBSS(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
 /* Handling of Incoming Mailbox Message from CNM                              */
 /*----------------------------------------------------------------------------*/
 VOID aisFsmRunEventChGrant(IN P_ADAPTER_T prAdapter, IN P_MSG_HDR_T prMsgHdr);
+VOID aisFsmApStartOnGrant(IN P_ADAPTER_T prAdapter);
+BOOLEAN aisFuncValidateAuth(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb, OUT PP_STA_RECORD_T pprStaRec, OUT PUINT_16 pu2StatusCode);
+BOOLEAN aisFuncValidateAssocReq(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb, OUT PUINT_16 pu2StatusCode);
+WLAN_STATUS aisRunEventAAAComplete(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
+WLAN_STATUS aisRunEventAAASuccess(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
+VOID aisFsmApStop(IN P_ADAPTER_T prAdapter);
 
 /*----------------------------------------------------------------------------*/
 /* Generating Outgoing Mailbox Message to CNM                                 */

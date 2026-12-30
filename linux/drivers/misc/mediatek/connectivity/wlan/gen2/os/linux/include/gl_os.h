@@ -900,6 +900,10 @@ struct _GLUE_INFO_T {
 	struct iw_statistics rP2pIwStats;
 #endif
 #endif
+	/* BSS2 hostapd AP interface (bound to NETWORK_TYPE_BOW_INDEX) */
+	struct wireless_dev *prBss2Wdev;
+	struct net_device *prBss2Dev;
+
 	BOOLEAN fgWpsActive;
 	UINT_8 aucWSCIE[GLUE_INFO_WSCIE_LENGTH];	/*for probe req */
 	UINT_16 u2WSCIELen;

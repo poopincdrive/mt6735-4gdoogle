@@ -889,6 +889,7 @@ VOID nicReleaseAdapterMemory(IN P_ADAPTER_T prAdapter)
 		kalMemFree((PVOID) prAdapter->pucMgtBufCached, VIR_MEM_TYPE, prAdapter->u4MgtBufCachedSize);
 		prAdapter->pucMgtBufCached = (PUINT_8) NULL;
 	}
+	kalMemZero(&prAdapter->rMgtBufInfo, sizeof(prAdapter->rMgtBufInfo));
 #if CFG_DBG_MGT_BUF
 	/* Check if all allocated memories are free */
 	ASSERT(prAdapter->u4MemFreeDynamicCount == prAdapter->u4MemAllocDynamicCount);
@@ -1997,7 +1998,7 @@ WLAN_STATUS nicUpdateBss(IN P_ADAPTER_T prAdapter, IN ENUM_NETWORK_TYPE_INDEX_T 
 	rCmdSetBssInfo.fgHiddenSsidMode = prBssInfo->eHiddenSsidType;
 #endif
 #if CFG_ENABLE_WIFI_DIRECT
-	if (prAdapter->fgIsP2PRegistered)
+	if (prAdapter->fgIsP2PRegistered || prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT)
 		COPY_MAC_ADDR(rCmdSetBssInfo.aucOwnMac, prBssInfo->aucOwnMacAddr);
 #endif
 
@@ -2008,15 +2009,31 @@ WLAN_STATUS nicUpdateBss(IN P_ADAPTER_T prAdapter, IN ENUM_NETWORK_TYPE_INDEX_T 
 	if (rCmdSetBssInfo.ucNetTypeIndex == NETWORK_TYPE_AIS_INDEX) {
 		P_CONNECTION_SETTINGS_T prConnSettings = &(prAdapter->rWifiVar.rConnSettings);
 
-		rCmdSetBssInfo.ucAuthMode = (UINT_8) prConnSettings->eAuthMode;
-		rCmdSetBssInfo.ucEncStatus = (UINT_8) prConnSettings->eEncStatus;
+		if (prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT) {
+			rCmdSetBssInfo.fgIsApMode = TRUE;
+			rCmdSetBssInfo.ucAuthMode = (UINT_8) (prBssInfo->fgIsProtection ?
+							 AUTH_MODE_WPA2_PSK : AUTH_MODE_OPEN);
+			rCmdSetBssInfo.ucEncStatus = (UINT_8) (prBssInfo->fgIsProtection ?
+							  ENUM_ENCRYPTION3_KEY_ABSENT : ENUM_ENCRYPTION_DISABLED);
+		} else {
+			rCmdSetBssInfo.ucAuthMode = (UINT_8) prConnSettings->eAuthMode;
+			rCmdSetBssInfo.ucEncStatus = (UINT_8) prConnSettings->eEncStatus;
+		}
 		rCmdSetBssInfo.fgWapiMode = (UINT_8) prConnSettings->fgWapiMode;
 	}
 #if CFG_ENABLE_BT_OVER_WIFI
 	else if (rCmdSetBssInfo.ucNetTypeIndex == NETWORK_TYPE_BOW_INDEX) {
-		/* P_CONNECTION_SETTINGS_T prConnSettings = &(prAdapter->rWifiVar.rConnSettings); */
-		rCmdSetBssInfo.ucAuthMode = (UINT_8) AUTH_MODE_WPA2_PSK;
-		rCmdSetBssInfo.ucEncStatus = (UINT_8) ENUM_ENCRYPTION3_KEY_ABSENT;
+		if (prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT) {
+			rCmdSetBssInfo.fgIsApMode = TRUE;
+			rCmdSetBssInfo.ucAuthMode = (UINT_8) (prBssInfo->fgIsProtection ?
+							 AUTH_MODE_WPA2_PSK : AUTH_MODE_OPEN);
+			rCmdSetBssInfo.ucEncStatus = (UINT_8) (prBssInfo->fgIsProtection ?
+							  ENUM_ENCRYPTION3_KEY_ABSENT :
+							  ENUM_ENCRYPTION_DISABLED);
+		} else {
+			rCmdSetBssInfo.ucAuthMode = (UINT_8) AUTH_MODE_WPA2_PSK;
+			rCmdSetBssInfo.ucEncStatus = (UINT_8) ENUM_ENCRYPTION3_KEY_ABSENT;
+		}
 	}
 #endif
 	else {

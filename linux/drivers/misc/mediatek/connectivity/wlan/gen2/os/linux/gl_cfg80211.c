@@ -129,6 +129,11 @@ mtk_cfg80211_change_iface(struct wiphy *wiphy,
 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
 	ASSERT(prGlueInfo);
 
+	if (type == NL80211_IFTYPE_AP) {
+		if (ndev && ndev->ieee80211_ptr)
+			ndev->ieee80211_ptr->iftype = type;
+		return 0;
+	}
 	if (type == NL80211_IFTYPE_STATION)
 		eOpMode = NET_TYPE_INFRA;
 	else if (type == NL80211_IFTYPE_ADHOC)
@@ -3007,3 +3012,105 @@ end:
 	return 0;
 }
 
+
+
+int mtk_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_settings *settings)
+{
+	P_GLUE_INFO_T prGlueInfo;
+	P_ADAPTER_T prAdapter;
+	P_BSS_INFO_T prBssInfo;
+	P_AIS_FSM_INFO_T prAisFsmInfo;
+	P_MSG_CH_REQ_T prMsgChReq;
+	struct ieee80211_channel *chan;
+	UINT_8 ucChannel;
+	ENUM_BAND_T eBand;
+
+	if (!wiphy || !dev || !settings || !settings->chandef.chan || !settings->ssid || !settings->ssid_len ||
+	    settings->ssid_len > ELEM_MAX_LEN_SSID)
+		return -EINVAL;
+	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+	if (!prGlueInfo || !prGlueInfo->prAdapter)
+		return -ENODEV;
+	prAdapter = prGlueInfo->prAdapter;
+	prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX];
+	prAisFsmInfo = &prAdapter->rWifiVar.rAisFsmInfo;
+	if (prAisFsmInfo->eCurrentState != AIS_STATE_IDLE || prAisFsmInfo->fgIsApMode)
+		return -EBUSY;
+	chan = settings->chandef.chan;
+	ucChannel = nicFreq2ChannelNum(chan->center_freq * 1000);
+	if (!ucChannel)
+		return -EINVAL;
+	eBand = (chan->band == NL80211_BAND_5GHZ) ? BAND_5G : BAND_2G4;
+
+	BSS_INFO_INIT(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	prBssInfo->ucNetTypeIndex = NETWORK_TYPE_AIS_INDEX;
+	COPY_SSID(prBssInfo->aucSSID, prBssInfo->ucSSIDLen, settings->ssid, (UINT_8)settings->ssid_len);
+	prBssInfo->ucPrimaryChannel = ucChannel;
+	prBssInfo->eBand = eBand;
+	prBssInfo->eBssSCO = CHNL_EXT_SCN;
+	prBssInfo->u2BeaconInterval = settings->beacon_interval ? settings->beacon_interval : DOT11_BEACON_PERIOD_DEFAULT;
+	prBssInfo->ucDTIMPeriod = settings->dtim_period ? settings->dtim_period : DOT11_DTIM_PERIOD_DEFAULT;
+	prBssInfo->eHiddenSsidType = settings->hidden_ssid;
+	prBssInfo->fgIsProtection = settings->privacy ? TRUE : FALSE;
+	prBssInfo->eCurrentOPMode = OP_MODE_ACCESS_POINT;
+	prBssInfo->eIntendOPMode = OP_MODE_ACCESS_POINT;
+	prBssInfo->eConnectionState = PARAM_MEDIA_STATE_CONNECTED;
+	SET_NET_ACTIVE(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	nicActivateNetwork(prAdapter, NETWORK_TYPE_AIS_INDEX);
+
+	prAisFsmInfo->fgIsApMode = TRUE;
+	prAisFsmInfo->fgIsChannelGranted = FALSE;
+	prAisFsmInfo->fgIsChannelRequested = TRUE;
+	prAisFsmInfo->ucSeqNumOfChReq++;
+	prMsgChReq = (P_MSG_CH_REQ_T) cnmMemAlloc(prAdapter, RAM_TYPE_MSG, sizeof(MSG_CH_REQ_T));
+	if (!prMsgChReq) {
+		prAisFsmInfo->fgIsApMode = FALSE;
+		prAisFsmInfo->fgIsChannelRequested = FALSE;
+		return -ENOMEM;
+	}
+	kalMemZero(prMsgChReq, sizeof(MSG_CH_REQ_T));
+	prMsgChReq->rMsgHdr.eMsgId = MID_MNY_CNM_CH_REQ;
+	prMsgChReq->ucNetTypeIndex = NETWORK_TYPE_AIS_INDEX;
+	prMsgChReq->ucTokenID = prAisFsmInfo->ucSeqNumOfChReq;
+	prMsgChReq->ucPrimaryChannel = ucChannel;
+	prMsgChReq->eRfSco = CHNL_EXT_SCN;
+	prMsgChReq->eRfBand = eBand;
+	prMsgChReq->eReqType = CH_REQ_TYPE_JOIN;
+	prMsgChReq->u4MaxInterval = 0;
+	mboxSendMsg(prAdapter, MBOX_ID_0, (P_MSG_HDR_T) prMsgChReq, MSG_SEND_METHOD_BUF);
+	if (prGlueInfo->prDevHandler) {
+		netif_carrier_on(prGlueInfo->prDevHandler);
+		netif_tx_start_all_queues(prGlueInfo->prDevHandler);
+	}
+	DBGLOG(REQ, INFO, "AIS AP start_ap: ch=%u band=%d\n", ucChannel, eBand);
+	return 0;
+}
+
+int mtk_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_beacon_data *info)
+{
+	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+	P_ADAPTER_T prAdapter;
+	P_BSS_INFO_T prBssInfo;
+
+	if (!prGlueInfo || !prGlueInfo->prAdapter)
+		return -ENODEV;
+	prAdapter = prGlueInfo->prAdapter;
+	prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX];
+	if (prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT)
+		bssUpdateBeaconContent(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	return 0;
+}
+
+int mtk_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev)
+{
+	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+
+	if (!prGlueInfo || !prGlueInfo->prAdapter)
+		return -ENODEV;
+	if (prGlueInfo->prDevHandler) {
+		netif_tx_stop_all_queues(prGlueInfo->prDevHandler);
+		netif_carrier_off(prGlueInfo->prDevHandler);
+	}
+	aisFsmApStop(prGlueInfo->prAdapter);
+	return 0;
+}

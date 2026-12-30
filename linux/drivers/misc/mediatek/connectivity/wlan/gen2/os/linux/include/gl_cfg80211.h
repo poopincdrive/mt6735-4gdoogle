@@ -302,4 +302,8 @@ int mtk_cfg80211_resume(struct wiphy *wiphy);
 ********************************************************************************
 */
 
+int mtk_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_settings *settings);
+int mtk_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev);
+int mtk_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_beacon_data *info);
+
 #endif /* _GL_CFG80211_H */

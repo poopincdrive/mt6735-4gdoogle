@@ -321,7 +321,6 @@ VOID aaaFsmRunEventRxAuth(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb)
 	ASSERT(prAdapter);
 
 	do {
-
 		/* 4 <1> Check P2P network conditions */
 #if CFG_ENABLE_WIFI_DIRECT
 		if (prAdapter->fgIsP2PRegistered) {
@@ -350,6 +349,51 @@ VOID aaaFsmRunEventRxAuth(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb)
 			}
 		}
 #endif /* CFG_ENABLE_WIFI_DIRECT */
+
+		/* 4 <1.5> Check AIS AP network conditions */
+		{
+			prBssInfo = &(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX]);
+			if (prBssInfo->fgIsNetActive &&
+			    prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT &&
+			    prAdapter->rWifiVar.rAisFsmInfo.fgIsApMode) {
+				if (WLAN_RESULT_SUCCESS ==
+				    authProcessRxAuth1Frame(prAdapter,
+							    prSwRfb,
+							    prBssInfo->aucBSSID,
+							    AUTH_ALGORITHM_NUM_OPEN_SYSTEM,
+							    AUTH_TRANSACTION_SEQ_1, &u2StatusCode)) {
+					if (STATUS_CODE_SUCCESSFUL == u2StatusCode)
+						fgReplyAuth = aisFuncValidateAuth(prAdapter,
+										  prSwRfb, &prStaRec, &u2StatusCode);
+					else
+						fgReplyAuth = TRUE;
+					eNetTypeIndex = NETWORK_TYPE_AIS_INDEX;
+					break;
+				}
+			}
+		}
+
+		/* 4 <1.8> Check BSS2 hostapd AP network conditions */
+		{
+			prBssInfo = &(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX]);
+			if (bss2ApIsActive() && prBssInfo->fgIsNetActive &&
+			    prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT) {
+				if (WLAN_RESULT_SUCCESS ==
+				    authProcessRxAuth1Frame(prAdapter,
+							    prSwRfb,
+							    prBssInfo->aucBSSID,
+							    AUTH_ALGORITHM_NUM_OPEN_SYSTEM,
+							    AUTH_TRANSACTION_SEQ_1, &u2StatusCode)) {
+					if (STATUS_CODE_SUCCESSFUL == u2StatusCode)
+						fgReplyAuth = bss2ApValidateAuth(prAdapter,
+										 prSwRfb, &prStaRec, &u2StatusCode);
+					else
+						fgReplyAuth = TRUE;
+					eNetTypeIndex = NETWORK_TYPE_BOW_INDEX;
+					break;
+				}
+			}
+		}
 
 		/* 4 <2> Check BOW network conditions */
 #if CFG_ENABLE_BT_OVER_WIFI
@@ -510,6 +554,40 @@ WLAN_STATUS aaaFsmRunEventRxAssoc(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRf
 		}
 #endif /* CFG_ENABLE_WIFI_DIRECT */
 
+		/* 4 <2.5> Check AIS AP network conditions */
+		if (IS_STA_IN_AIS(prStaRec)) {
+			prBssInfo = &(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX]);
+			if (prBssInfo->fgIsNetActive &&
+			    prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT &&
+			    prAdapter->rWifiVar.rAisFsmInfo.fgIsApMode) {
+				if (WLAN_RESULT_SUCCESS ==
+				    assocProcessRxAssocReqFrame(prAdapter, prSwRfb, &u2StatusCode)) {
+					if (STATUS_CODE_SUCCESSFUL == u2StatusCode) {
+						fgReplyAssocResp = aisFuncValidateAssocReq(prAdapter, prSwRfb, &u2StatusCode);
+					} else {
+						fgReplyAssocResp = TRUE;
+					}
+					break;
+				}
+			}
+		}
+
+		/* 4 <2.8> Check BSS2 hostapd AP network conditions */
+		if (IS_STA_IN_BOW(prStaRec) && bss2ApIsActive()) {
+			prBssInfo = &(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_BOW_INDEX]);
+			if (prBssInfo->fgIsNetActive &&
+			    prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT) {
+				if (WLAN_RESULT_SUCCESS ==
+				    assocProcessRxAssocReqFrame(prAdapter, prSwRfb, &u2StatusCode)) {
+					if (STATUS_CODE_SUCCESSFUL == u2StatusCode)
+						fgReplyAssocResp = bss2ApValidateAssocReq(prAdapter, prSwRfb, &u2StatusCode);
+					else
+						fgReplyAssocResp = TRUE;
+					break;
+				}
+			}
+		}
+
 		/* 4 <3> Check BOW network conditions */
 #if CFG_ENABLE_BT_OVER_WIFI
 		if (IS_STA_IN_BOW(prStaRec)) {
@@ -591,14 +669,38 @@ WLAN_STATUS aaaFsmRunEventRxAssoc(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRf
 			}
 #endif
 
+			if (IS_STA_IN_AIS(prStaRec)) {
+				if (aisRunEventAAAComplete(prAdapter, prStaRec) == WLAN_RESULT_SUCCESS) {
+					prStaRec->u2AssocId = bssAssignAssocID(prStaRec);
+					prStaRec->eAuthAssocState = AAA_STATE_SEND_ASSOC2;
+				} else {
+					u2StatusCode = STATUS_CODE_REQ_DECLINED;
+					prStaRec->u2AssocId = 0;
+					prStaRec->eAuthAssocState = AAA_STATE_SEND_AUTH2;
+					cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_2);
+				}
+			}
+
 #if CFG_ENABLE_BT_OVER_WIFI
 			if ((IS_STA_IN_BOW(prStaRec))) {
-				/* if (bowRunEventAAAComplete(prAdapter, prStaRec) == WLAN_RESULT_SUCCESS) { */
-				prStaRec->u2AssocId = bssAssignAssocID(prStaRec);
-				prStaRec->eAuthAssocState = AAA_STATE_SEND_ASSOC2;	/* NOTE(Kevin): for TX done */
+				if (bss2ApIsActive()) {
+					if (bss2ApRunEventAAAComplete(prAdapter, prStaRec) == WLAN_RESULT_SUCCESS) {
+						prStaRec->u2AssocId = bssAssignAssocID(prStaRec);
+						prStaRec->eAuthAssocState = AAA_STATE_SEND_ASSOC2;
+					} else {
+						u2StatusCode = STATUS_CODE_REQ_DECLINED;
+						prStaRec->u2AssocId = 0;
+						prStaRec->eAuthAssocState = AAA_STATE_SEND_AUTH2;
+						cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_2);
+					}
+				} else {
+					/* if (bowRunEventAAAComplete(prAdapter, prStaRec) == WLAN_RESULT_SUCCESS) { */
+					prStaRec->u2AssocId = bssAssignAssocID(prStaRec);
+					prStaRec->eAuthAssocState = AAA_STATE_SEND_ASSOC2;	/* NOTE(Kevin): for TX done */
 
-				/* NOTE(Kevin): Method A: Change to STATE_3 before handle TX Done */
-				/* cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_3); */
+					/* NOTE(Kevin): Method A: Change to STATE_3 before handle TX Done */
+					/* cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_3); */
+				}
 			}
 #if 0
 			else {
@@ -731,10 +833,17 @@ aaaFsmRunEventTxDone(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo, IN E
 						p2pRunEventAAASuccess(prAdapter, prStaRec);
 #endif /* CFG_ENABLE_WIFI_DIRECT */
 
+					if (IS_STA_IN_AIS(prStaRec))
+						aisRunEventAAASuccess(prAdapter, prStaRec);
+
 #if CFG_ENABLE_BT_OVER_WIFI
 
-					if (IS_STA_IN_BOW(prStaRec))
-						bowRunEventAAAComplete(prAdapter, prStaRec);
+					if (IS_STA_IN_BOW(prStaRec)) {
+						if (bss2ApIsActive())
+							bss2ApRunEventAAASuccess(prAdapter, prStaRec);
+						else
+							bowRunEventAAAComplete(prAdapter, prStaRec);
+					}
 #endif /* CFG_ENABLE_BT_OVER_WIFI */
 
 				} else {

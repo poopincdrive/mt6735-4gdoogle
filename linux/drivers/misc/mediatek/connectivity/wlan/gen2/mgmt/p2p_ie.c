@@ -581,10 +581,14 @@ UINT_32 p2pFuncCalculateP2P_IE_NoA(IN P_ADAPTER_T prAdapter, IN UINT_32 ucBssIdx
 	UINT_8 ucIdx;
 	UINT_32 u4NumOfNoaDesc = 0;
 
+	if (ucBssIdx != NETWORK_TYPE_P2P_INDEX)
+		return 0;
 	if (p2pFuncIsAPMode(prAdapter->rWifiVar.prP2pFsmInfo))
 		return 0;
 
 	prP2pSpecificBssInfo = prAdapter->rWifiVar.prP2pSpecificBssInfo;
+	if (!prP2pSpecificBssInfo)
+		return 0;
 
 	for (ucIdx = 0; ucIdx < prP2pSpecificBssInfo->ucNoATimingCount; ucIdx++) {
 		if (prP2pSpecificBssInfo->arNoATiming[ucIdx].fgIsInUse)
@@ -599,6 +603,10 @@ UINT_32 p2pFuncCalculateP2P_IE_NoA(IN P_ADAPTER_T prAdapter, IN UINT_32 ucBssIdx
 
 VOID p2pFuncGenerateP2P_IE_NoA(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
 {
+	if (!prMsduInfo || prMsduInfo->ucNetworkType != NETWORK_TYPE_P2P_INDEX)
+		return;
+	if (!prAdapter->rWifiVar.prP2pSpecificBssInfo)
+		return;
 	if (p2pFuncIsAPMode(prAdapter->rWifiVar.prP2pFsmInfo)) {	/* Hotspot */
 		return;
 	}

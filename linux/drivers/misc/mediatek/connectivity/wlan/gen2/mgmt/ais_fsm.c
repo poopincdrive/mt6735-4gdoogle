@@ -4207,6 +4207,14 @@ VOID aisFsmRunEventChGrant(IN P_ADAPTER_T prAdapter, IN P_MSG_HDR_T prMsgHdr)
 	/* 1. free message */
 	cnmMemFree(prAdapter, prMsgHdr);
 
+	if (prAisFsmInfo->fgIsApMode && prAisFsmInfo->ucSeqNumOfChReq == ucTokenID) {
+		prAisFsmInfo->u4ChGrantedInterval = u4GrantInterval;
+		prAisFsmInfo->fgIsChannelGranted = TRUE;
+		prAisFsmInfo->fgIsChannelRequested = FALSE;
+		aisFsmApStartOnGrant(prAdapter);
+		return;
+	}
+
 	if (prAisFsmInfo->eCurrentState == AIS_STATE_REQ_CHANNEL_JOIN && prAisFsmInfo->ucSeqNumOfChReq == ucTokenID) {
 		/* 2. channel privilege has been approved */
 		prAisFsmInfo->u4ChGrantedInterval = u4GrantInterval;
@@ -4988,3 +4996,178 @@ VOID aisFuncValidateRxActionFrame(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRf
 	return;
 
 }				/* aisFuncValidateRxActionFrame */
+
+
+VOID aisFsmApStartOnGrant(IN P_ADAPTER_T prAdapter)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX];
+	P_AIS_FSM_INFO_T prAisFsmInfo = &prAdapter->rWifiVar.rAisFsmInfo;
+
+	prBssInfo->eCurrentOPMode = OP_MODE_ACCESS_POINT;
+	prBssInfo->eIntendOPMode = OP_MODE_NUM;
+	SET_NET_ACTIVE(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	SET_NET_PWR_STATE_ACTIVE(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	if (prBssInfo->eBand == BAND_5G) {
+		prBssInfo->ucPhyTypeSet = prAdapter->rWifiVar.ucAvailablePhyTypeSet & PHY_TYPE_SET_802_11AN;
+		prBssInfo->ucConfigAdHocAPMode = AP_MODE_11A;
+	} else {
+		prBssInfo->ucPhyTypeSet = prAdapter->rWifiVar.ucAvailablePhyTypeSet & PHY_TYPE_SET_802_11BGN;
+		prBssInfo->ucConfigAdHocAPMode = AP_MODE_MIXED_11BG;
+	}
+	prBssInfo->ucNonHTBasicPhyType = (UINT_8)rNonHTApModeAttributes[prBssInfo->ucConfigAdHocAPMode].ePhyTypeIndex;
+	prBssInfo->u2BSSBasicRateSet = rNonHTApModeAttributes[prBssInfo->ucConfigAdHocAPMode].u2BSSBasicRateSet;
+	prBssInfo->u2OperationalRateSet = rNonHTPhyAttributes[prBssInfo->ucNonHTBasicPhyType].u2SupportedRateSet;
+	rateGetDataRatesFromRateSet(prBssInfo->u2OperationalRateSet, prBssInfo->u2BSSBasicRateSet,
+				    prBssInfo->aucAllSupportedRates, &prBssInfo->ucAllSupportedRatesLen);
+	prBssInfo->u2ATIMWindow = 0;
+	prBssInfo->ucBeaconTimeoutCount = 0;
+	COPY_MAC_ADDR(prBssInfo->aucOwnMacAddr, prAdapter->rWifiVar.aucMacAddress);
+	COPY_MAC_ADDR(prBssInfo->aucBSSID, prAdapter->rWifiVar.aucMacAddress);
+	prBssInfo->fgIsBeaconActivated = TRUE;
+	prBssInfo->fgIsNetAbsent = FALSE;
+	bssInitForAP(prAdapter, prBssInfo, FALSE);
+	nicQmUpdateWmmParms(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	rlmBssInitForAPandIbss(prAdapter, prBssInfo);
+	if (!prBssInfo->prBeacon) {
+		prBssInfo->prBeacon = cnmMgtPktAlloc(prAdapter,
+						     OFFSET_OF(WLAN_BEACON_FRAME_T, aucInfoElem[0]) + MAX_IE_LENGTH);
+		if (prBssInfo->prBeacon) {
+			prBssInfo->prBeacon->eSrc = TX_PACKET_MGMT;
+			prBssInfo->prBeacon->ucStaRecIndex = 0xFF;
+			prBssInfo->prBeacon->ucNetworkType = NETWORK_TYPE_AIS_INDEX;
+		}
+	}
+	nicUpdateBss(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	bssUpdateBeaconContent(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	nicPmIndicateBssCreated(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	prAisFsmInfo->fgIsChannelGranted = TRUE;
+}
+
+VOID aisFsmApStop(IN P_ADAPTER_T prAdapter)
+{
+	P_BSS_INFO_T prBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX];
+	P_AIS_FSM_INFO_T prAisFsmInfo = &prAdapter->rWifiVar.rAisFsmInfo;
+	P_GLUE_INFO_T prGlueInfo = prAdapter->prGlueInfo;
+	BOOLEAN fgTeardown = READ_ONCE(g_u4HaltFlag) || kalIsResetting() ||
+		(prGlueInfo && (READ_ONCE(prGlueInfo->ulFlag) & GLUE_FLAG_HALT));
+
+	if (!prAisFsmInfo->fgIsApMode && prBssInfo->eCurrentOPMode != OP_MODE_ACCESS_POINT)
+		return;
+	if (fgTeardown)
+		DBGLOG(AIS, INFO, "AIS AP stop during teardown/reset: local cleanup only\n");
+	else
+		aisFsmReleaseCh(prAdapter);
+	if (prBssInfo->eCurrentOPMode == OP_MODE_ACCESS_POINT) {
+		if (!fgTeardown)
+			nicPmIndicateBssAbort(prAdapter, NETWORK_TYPE_AIS_INDEX);
+		rlmBssAborted(prAdapter, prBssInfo);
+	}
+	if (prBssInfo->prBeacon) {
+		cnmMgtPktFree(prAdapter, prBssInfo->prBeacon);
+		prBssInfo->prBeacon = NULL;
+	}
+	prAisFsmInfo->fgIsApMode = FALSE;
+	prAisFsmInfo->fgIsChannelGranted = FALSE;
+	prAisFsmInfo->fgIsChannelRequested = FALSE;
+	BSS_INFO_INIT(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	SET_NET_PWR_STATE_IDLE(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	if (!fgTeardown) {
+		nicDeactivateNetwork(prAdapter, NETWORK_TYPE_AIS_INDEX);
+		nicActivateNetwork(prAdapter, NETWORK_TYPE_AIS_INDEX);
+	}
+}
+
+
+BOOLEAN aisFuncValidateAuth(IN P_ADAPTER_T prAdapter,
+			    IN P_SW_RFB_T prSwRfb,
+			    OUT PP_STA_RECORD_T pprStaRec,
+			    OUT PUINT_16 pu2StatusCode)
+{
+	P_BSS_INFO_T prAisBssInfo;
+	P_STA_RECORD_T prStaRec = NULL;
+	P_WLAN_AUTH_FRAME_T prAuthFrame = (P_WLAN_AUTH_FRAME_T) prSwRfb->pvHeader;
+
+	*pu2StatusCode = STATUS_CODE_REQ_DECLINED;
+
+	prAisBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX];
+	if (!prAisBssInfo->fgIsNetActive ||
+	    prAisBssInfo->eCurrentOPMode != OP_MODE_ACCESS_POINT ||
+	    !prAdapter->rWifiVar.rAisFsmInfo.fgIsApMode)
+		return FALSE;
+
+	prStaRec = cnmGetStaRecByAddress(prAdapter, NETWORK_TYPE_AIS_INDEX, prAuthFrame->aucSrcAddr);
+	if (!prStaRec) {
+		prStaRec = cnmStaRecAlloc(prAdapter, NETWORK_TYPE_AIS_INDEX);
+		if (!prStaRec) {
+			*pu2StatusCode = STATUS_CODE_ASSOC_DENIED_AP_OVERLOAD;
+			return TRUE;
+		}
+		COPY_MAC_ADDR(prStaRec->aucMacAddr, prAuthFrame->aucSrcAddr);
+		prSwRfb->ucStaRecIdx = prStaRec->ucIndex;
+		prStaRec->u2BSSBasicRateSet = prAisBssInfo->u2BSSBasicRateSet;
+		prStaRec->u2DesiredNonHTRateSet = prAisBssInfo->u2OperationalRateSet;
+		prStaRec->u2OperationalRateSet = prAisBssInfo->u2OperationalRateSet;
+		prStaRec->ucPhyTypeSet = prAisBssInfo->ucPhyTypeSet;
+		prStaRec->ucDesiredPhyTypeSet = prAisBssInfo->ucPhyTypeSet;
+		prStaRec->eStaType = STA_TYPE_P2P_GC;
+		prStaRec->ucNetTypeIndex = NETWORK_TYPE_AIS_INDEX;
+		cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_1);
+	} else {
+		prSwRfb->ucStaRecIdx = prStaRec->ucIndex;
+		if (prStaRec->ucStaState > STA_STATE_1) {
+			cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_1);
+			bssRemoveStaRecFromClientList(prAdapter, prAisBssInfo, prStaRec);
+		}
+	}
+
+	prStaRec->eStaType = STA_TYPE_P2P_GC;
+	prStaRec->ucNetTypeIndex = NETWORK_TYPE_AIS_INDEX;
+	prStaRec->u2StatusCode = STATUS_CODE_SUCCESSFUL;
+	prStaRec->ucJoinFailureCount = 0;
+	*pprStaRec = prStaRec;
+	*pu2StatusCode = STATUS_CODE_SUCCESSFUL;
+	return TRUE;
+}
+
+BOOLEAN aisFuncValidateAssocReq(IN P_ADAPTER_T prAdapter,
+				IN P_SW_RFB_T prSwRfb,
+				OUT PUINT_16 pu2StatusCode)
+{
+	P_BSS_INFO_T prAisBssInfo;
+	P_STA_RECORD_T prStaRec;
+
+	*pu2StatusCode = STATUS_CODE_REQ_DECLINED;
+	prAisBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX];
+	prStaRec = cnmGetStaRecByIndex(prAdapter, prSwRfb->ucStaRecIdx);
+	if (!prStaRec || !prStaRec->fgIsInUse || !IS_STA_IN_AIS(prStaRec))
+		return FALSE;
+
+	prStaRec->ucRCPI = prSwRfb->prHifRxHdr->ucRcpi;
+	prStaRec->u2DesiredNonHTRateSet &= prAisBssInfo->u2OperationalRateSet;
+	prStaRec->ucDesiredPhyTypeSet = prStaRec->ucPhyTypeSet & prAisBssInfo->ucPhyTypeSet;
+	if (prStaRec->ucDesiredPhyTypeSet == 0) {
+		*pu2StatusCode = STATUS_CODE_ASSOC_DENIED_RATE_NOT_SUPPORTED;
+		return TRUE;
+	}
+	*pu2StatusCode = STATUS_CODE_SUCCESSFUL;
+	return TRUE;
+}
+
+WLAN_STATUS aisRunEventAAAComplete(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
+{
+	P_BSS_INFO_T prAisBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX];
+
+	bssRemoveStaRecFromClientList(prAdapter, prAisBssInfo, prStaRec);
+	if (prAisBssInfo->rStaRecOfClientList.u4NumElem >= P2P_MAXIMUM_CLIENT_COUNT)
+		return WLAN_RESULT_RESOURCES;
+	bssAddStaRecToClientList(prAdapter, prAisBssInfo, prStaRec);
+	prStaRec->u2AssocId = bssAssignAssocID(prStaRec);
+	cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_3);
+	return WLAN_RESULT_SUCCESS;
+}
+
+WLAN_STATUS aisRunEventAAASuccess(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
+{
+	kalAisGOStationUpdate(prAdapter->prGlueInfo, prStaRec, TRUE);
+	return WLAN_RESULT_SUCCESS;
+}

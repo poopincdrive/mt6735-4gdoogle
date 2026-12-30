@@ -859,6 +859,27 @@ VOID kalUpdateMACAddress(IN P_GLUE_INFO_T prGlueInfo, IN PUINT_8 pucMacAddr)
 
 }
 
+VOID kalBss2UpdateMACAddress(IN P_GLUE_INFO_T prGlueInfo, IN PUINT_8 pucMacAddr)
+{
+	PARAM_MAC_ADDRESS rMacAddr;
+
+	ASSERT(prGlueInfo);
+	ASSERT(pucMacAddr);
+
+	if (!prGlueInfo || !pucMacAddr || !prGlueInfo->prBss2Dev)
+		return;
+
+	COPY_MAC_ADDR(rMacAddr, pucMacAddr);
+	rMacAddr[0] ^= 0x06;
+	DBGLOG(INIT, INFO, "BSS2 update mac: %pM -> %pM\n",
+	       prGlueInfo->prBss2Dev->dev_addr, rMacAddr);
+
+	if (UNEQUAL_MAC_ADDR(prGlueInfo->prBss2Dev->dev_addr, rMacAddr)) {
+		dev_addr_mod(prGlueInfo->prBss2Dev, 0, rMacAddr, PARAM_MAC_ADDR_LEN);
+		ether_addr_copy(prGlueInfo->prBss2Dev->perm_addr, rMacAddr);
+	}
+}
+
 #if CFG_TCP_IP_CHKSUM_OFFLOAD
 /*----------------------------------------------------------------------------*/
 /*!
@@ -1223,9 +1244,11 @@ WLAN_STATUS kalRxIndicatePkts(IN P_GLUE_INFO_T prGlueInfo, IN PVOID apvPkts[], I
 			prNetDev = prGlueInfo->prDevHandler;
 #endif
 		} else if (GLUE_GET_PKT_IS_PAL(prSkb)) {
-			/* BOW */
+			/* BOW / BSS2 AP */
 #if CFG_ENABLE_BT_OVER_WIFI && CFG_BOW_SEPARATE_DATA_PATH
-			if (prGlueInfo->rBowInfo.fgIsNetRegistered)
+			if (prGlueInfo->prBss2Dev)
+				prNetDev = prGlueInfo->prBss2Dev;
+			else if (prGlueInfo->rBowInfo.fgIsNetRegistered)
 				prNetDev = prGlueInfo->rBowInfo.prDevHandler;
 #else
 			prNetDev = prGlueInfo->prDevHandler;
@@ -1991,6 +2014,10 @@ kalQoSFrameClassifierAndPacketInfo(IN P_GLUE_INFO_T prGlueInfo,
 
 	/* <6> Network type */
 #if CFG_ENABLE_BT_OVER_WIFI
+	/* BSS2 AP frames are marked PAL by bss2HardStartXmit even when they are
+	 * ordinary Ethernet frames (ARP/IPv4/IPv6), not BT-over-WiFi LLC frames. */
+	if (GLUE_GET_PKT_IS_PAL(prPacket))
+		*pfgIsPAL = TRUE;
 	if (*pfgIsPAL == TRUE) {
 		*pucNetworkType = NETWORK_TYPE_BOW_INDEX;
 	} else
@@ -3632,6 +3659,48 @@ kalIndicateMgmtTxStatus(IN P_GLUE_INFO_T prGlueInfo,
 	} while (FALSE);
 
 }				/* kalIndicateMgmtTxStatus */
+
+VOID kalAisGOStationUpdate(IN P_GLUE_INFO_T prGlueInfo, IN P_STA_RECORD_T prCliStaRec, IN BOOLEAN fgIsNew)
+{
+	struct station_info rStationInfo;
+	static int i4Generation;
+
+	if (!prGlueInfo || !prGlueInfo->prDevHandler || !prGlueInfo->prDevHandler->ieee80211_ptr || !prCliStaRec)
+		return;
+	if (fgIsNew) {
+		kalMemZero(&rStationInfo, sizeof(rStationInfo));
+		rStationInfo.filled = 0;
+		rStationInfo.generation = ++i4Generation;
+		rStationInfo.assoc_req_ies = prCliStaRec->pucAssocReqIe;
+		rStationInfo.assoc_req_ies_len = prCliStaRec->u2AssocReqIeLen;
+		cfg80211_new_sta(prGlueInfo->prDevHandler->ieee80211_ptr,
+				 prCliStaRec->aucMacAddr, &rStationInfo, GFP_KERNEL);
+	} else {
+		cfg80211_del_sta(prGlueInfo->prDevHandler->ieee80211_ptr,
+				 prCliStaRec->aucMacAddr, GFP_KERNEL);
+	}
+}
+
+VOID kalBss2GOStationUpdate(IN P_GLUE_INFO_T prGlueInfo, IN P_STA_RECORD_T prCliStaRec, IN BOOLEAN fgIsNew)
+{
+	struct station_info rStationInfo;
+	static int i4Generation;
+
+	if (!prGlueInfo || !prGlueInfo->prBss2Wdev || !prCliStaRec)
+		return;
+	if (fgIsNew) {
+		kalMemZero(&rStationInfo, sizeof(rStationInfo));
+		rStationInfo.filled = 0;
+		rStationInfo.generation = ++i4Generation;
+		rStationInfo.assoc_req_ies = prCliStaRec->pucAssocReqIe;
+		rStationInfo.assoc_req_ies_len = prCliStaRec->u2AssocReqIeLen;
+		cfg80211_new_sta(prGlueInfo->prBss2Wdev,
+				 prCliStaRec->aucMacAddr, &rStationInfo, GFP_KERNEL);
+	} else {
+		cfg80211_del_sta(prGlueInfo->prBss2Wdev,
+				 prCliStaRec->aucMacAddr, GFP_KERNEL);
+	}
+}
 
 VOID kalIndicateRxMgmtFrame(IN P_GLUE_INFO_T prGlueInfo, IN P_SW_RFB_T prSwRfb)
 {

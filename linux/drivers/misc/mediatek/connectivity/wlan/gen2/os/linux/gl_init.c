@@ -982,10 +982,31 @@ static int wlan_cfg80211_sched_scan_stop(struct wiphy *wiphy,
 	return mtk_cfg80211_sched_scan_stop(wiphy, ndev);
 }
 
+static int wlan_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev,
+				  struct cfg80211_ap_settings *settings)
+{
+	return mtk_cfg80211_start_ap(wiphy, dev, settings);
+}
+
+static int wlan_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
+				 unsigned int link_id)
+{
+	return mtk_cfg80211_stop_ap(wiphy, dev);
+}
+
+static int wlan_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev,
+				       struct cfg80211_ap_update *info)
+{
+	return mtk_cfg80211_change_beacon(wiphy, dev, &info->beacon);
+}
+
 static struct cfg80211_ops mtk_wlan_ops = {
 	.suspend = mtk_cfg80211_suspend,
 	.resume	= mtk_cfg80211_resume,
 	.change_virtual_intf = wlan_cfg80211_change_virtual_intf,
+	.start_ap = wlan_cfg80211_start_ap,
+	.stop_ap = wlan_cfg80211_stop_ap,
+	.change_beacon = wlan_cfg80211_change_beacon,
 	.update_mgmt_frame_registrations = mtk_cfg80211_update_mgmt_frame_registrations,
 	.add_key = wlan_cfg80211_add_key,
 	.get_key = wlan_cfg80211_get_key,
@@ -1144,7 +1165,13 @@ mtk_cfg80211_ais_default_mgmt_stypes[NUM_NL80211_IFTYPES] = {
 				    },
 	[NL80211_IFTYPE_AP] = {
 			       .tx = 0xffff,
-			       .rx = BIT(IEEE80211_STYPE_PROBE_REQ >> 4) | BIT(IEEE80211_STYPE_ACTION >> 4) | BIT(0x00E0 >> 4) /* Action + Action No Ack (ESP-NOW v2) */
+			       .rx = BIT(IEEE80211_STYPE_ASSOC_REQ >> 4) |
+			       BIT(IEEE80211_STYPE_REASSOC_REQ >> 4) |
+			       BIT(IEEE80211_STYPE_PROBE_REQ >> 4) |
+			       BIT(IEEE80211_STYPE_DISASSOC >> 4) |
+			       BIT(IEEE80211_STYPE_AUTH >> 4) |
+			       BIT(IEEE80211_STYPE_DEAUTH >> 4) |
+			       BIT(IEEE80211_STYPE_ACTION >> 4) | BIT(0x00E0 >> 4) /* Action + Action No Ack (ESP-NOW v2) */
 			       },
 	[NL80211_IFTYPE_AP_VLAN] = {
 				    /* copy AP */
@@ -1651,6 +1678,11 @@ static P_GLUE_INFO_T g_schedScanGlue;
 static BOOLEAN fgIsWorkMcStart = FALSE;
 static BOOLEAN fgIsWorkMcEverInit = FALSE;
 static struct wireless_dev *gprWdev;
+#if CFG_ENABLE_BT_OVER_WIFI
+BOOLEAN glBss2CreateWirelessDevice(P_GLUE_INFO_T prGlueInfo);
+VOID glBss2DestroyWirelessDevice(P_GLUE_INFO_T prGlueInfo);
+VOID glBss2BindGlue(P_GLUE_INFO_T prGlueInfo);
+#endif
 #ifdef CONFIG_PM
 static const struct wiphy_wowlan_support wlan_wowlan_support = {
 	.flags = WIPHY_WOWLAN_DISCONNECT | WIPHY_WOWLAN_ANY,
@@ -1690,7 +1722,7 @@ static void createWirelessDevice(void)
 	prWiphy->max_match_sets		= CFG_SCAN_SSID_MATCH_MAX_NUM;
 	prWiphy->max_sched_scan_ie_len	= CFG_CFG80211_IE_BUF_LEN;
 
-	prWiphy->interface_modes	= BIT(NL80211_IFTYPE_STATION) | BIT(NL80211_IFTYPE_ADHOC);
+	prWiphy->interface_modes	= BIT(NL80211_IFTYPE_STATION) | BIT(NL80211_IFTYPE_ADHOC) | BIT(NL80211_IFTYPE_AP);
 	prWiphy->bands[NL80211_BAND_2GHZ] = &mtk_band_2ghz;
 	/* always assign 5Ghz bands here, if the chip is not support 5Ghz,
 		bands[NL80211_BAND_5GHZ] will be assign to NULL */
@@ -1700,6 +1732,7 @@ static void createWirelessDevice(void)
 	prWiphy->n_cipher_suites = ARRAY_SIZE(mtk_cipher_suites);
 	prWiphy->flags = WIPHY_FLAG_SUPPORTS_FW_ROAM
 			| WIPHY_FLAG_HAS_REMAIN_ON_CHANNEL
+			| WIPHY_FLAG_HAVE_AP_SME
 			;
 	prWiphy->regulatory_flags = REGULATORY_CUSTOM_REG;
 #if (CFG_SUPPORT_TDLS == 1)
@@ -2555,6 +2588,9 @@ static struct wireless_dev *wlanNetCreate(PVOID pvData)
 	dev_open(prGlueInfo->prDevHandler);
 	netif_carrier_off(prGlueInfo->prDevHandler);
 	netif_tx_stop_all_queues(prGlueInfo->prDevHandler);
+#endif
+#if CFG_ENABLE_BT_OVER_WIFI
+	glBss2BindGlue(prGlueInfo);
 #endif
 	return prWdev;
 }				/* end of wlanNetCreate() */
@@ -3603,6 +3639,10 @@ static int initWlan(void)
 	}
 	if (gprWdev)
 		glP2pCreateWirelessDevice((P_GLUE_INFO_T) wiphy_priv(gprWdev->wiphy));
+#if CFG_ENABLE_BT_OVER_WIFI
+	if (gprWdev)
+		glBss2CreateWirelessDevice((P_GLUE_INFO_T) wiphy_priv(gprWdev->wiphy));
+#endif
 
 	ret = ((glRegisterBus(wlanProbe, wlanRemove) == WLAN_RESULT_SUCCESS) ? 0 : -EIO);
 
@@ -3649,6 +3689,10 @@ static VOID exitWlan(void)
 
 #if CFG_CHIP_RESET_SUPPORT
 	glResetUninit();
+#endif
+#if CFG_ENABLE_BT_OVER_WIFI
+	if (gprWdev)
+		glBss2DestroyWirelessDevice((P_GLUE_INFO_T) wiphy_priv(gprWdev->wiphy));
 #endif
 	destroyWirelessDevice();
 	glP2pDestroyWirelessDevice();

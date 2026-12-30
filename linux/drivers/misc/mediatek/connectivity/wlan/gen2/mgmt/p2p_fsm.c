@@ -2372,6 +2372,9 @@ VOID p2pFsmRunEventJoinComplete(IN P_ADAPTER_T prAdapter, IN P_MSG_HDR_T prMsgHd
 				cnmStaRecChangeState(prAdapter, prStaRec, STA_STATE_3);
 				DBGLOG(P2P, INFO, "P2P GC Join Success\n");
 
+				/* 4 <1.4.1> Indicate PM for connected (cancels FW 30s connect timeout timer) */
+				nicPmIndicateBssConnected(prAdapter, NETWORK_TYPE_P2P_INDEX);
+
 #if CFG_SUPPORT_P2P_RSSI_QUERY
 				/* <1.5> Update RSSI if necessary */
 				nicUpdateRSSI(prAdapter, NETWORK_TYPE_P2P_INDEX,

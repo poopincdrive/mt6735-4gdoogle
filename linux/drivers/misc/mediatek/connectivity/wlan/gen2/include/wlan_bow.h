@@ -343,6 +343,32 @@ BOOLEAN bowSetBowTableState(IN P_ADAPTER_T prAdapter, IN UINT_8 aucPeerAddress[6
 
 BOOLEAN bowSetBowTableContent(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBowTableIdx, IN P_BOW_TABLE_T prBowTable);
 
+/* BSS2 (NETWORK_TYPE_BOW_INDEX) hostapd AP support */
+BOOLEAN bss2ApIsActive(VOID);
+BOOLEAN bss2ApIsChannelGranted(VOID);
+WLAN_STATUS
+bss2ApStartAp(IN P_ADAPTER_T prAdapter, IN PUINT_8 pucSsid, IN UINT_8 ucSsidLen,
+	      IN UINT_8 ucChannel, IN ENUM_BAND_T eBand, IN UINT_16 u2BeaconInterval,
+	      IN UINT_8 ucDtimPeriod, IN UINT_8 ucHiddenSsidType, IN BOOLEAN fgIsProtection,
+	      IN UINT_32 u4GroupCipher, IN UINT_32 u4PairwiseCipher, IN UINT_32 u4AkmSuite);
+VOID bss2ApStopAp(IN P_ADAPTER_T prAdapter);
+BOOLEAN
+bss2ApValidateAuth(IN P_ADAPTER_T prAdapter,
+		   IN P_SW_RFB_T prSwRfb, OUT PP_STA_RECORD_T pprStaRec, OUT PUINT_16 pu2StatusCode);
+BOOLEAN bss2ApValidateAssocReq(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb, OUT PUINT_16 pu2StatusCode);
+WLAN_STATUS bss2ApRunEventAAAComplete(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
+WLAN_STATUS bss2ApRunEventAAASuccess(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
+VOID bss2ApStaDisconnect(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
+
+WLAN_STATUS
+wlanoidSetAddBss2Key(IN P_ADAPTER_T prAdapter,
+		     IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen, OUT PUINT_32 pu4SetInfoLen);
+WLAN_STATUS
+wlanoidSetRemoveBss2Key(IN P_ADAPTER_T prAdapter,
+			IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen, OUT PUINT_32 pu4SetInfoLen);
+
+VOID kalBss2GOStationUpdate(IN P_GLUE_INFO_T prGlueInfo, IN P_STA_RECORD_T prCliStaRec, IN BOOLEAN fgIsNew);
+
 /*******************************************************************************
 *                              F U N C T I O N S
 ********************************************************************************

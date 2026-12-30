@@ -1130,10 +1130,80 @@ static UINT_16 p2pSelectQueue(struct net_device *dev, struct sk_buff *skb,
 
 static struct net_device *g_P2pPrDev;
 static struct wireless_dev *gprP2pWdev;
+/* Optional second AP/P2P virtual interface on the same wiphy.
+ * NOTE: interface creation is independent; both vifs currently share the
+ * single P2P FSM/BSS backend until the second vif is wired to a second
+ * network context. */
+static struct wireless_dev *gprP2pWdev2;
+static BOOLEAN g_fgP2pVif2Active;
 /* TRUE while the current P2P/AP netdev is owned by the netdev core
  * (needs_free_netdev) because it was created by cfg80211 add_virtual_intf or
  * is being deleted through del_virtual_intf. */
 static BOOLEAN g_fgP2pStdIf;
+static const struct net_device_ops p2p_netdev_ops;
+
+static struct wireless_dev *
+p2p_cfg_add_secondary_intf(struct wiphy *wiphy, P_GLUE_INFO_T prGlueInfo,
+			   const char *name, enum nl80211_iftype type)
+{
+	struct wireless_dev *wdev;
+	struct net_device *prDevHandler;
+	const char *prDevName;
+	u8 rMacAddr[ETH_ALEN];
+	int ret;
+
+	if (g_fgP2pVif2Active)
+		return ERR_PTR(-EBUSY);
+	if (!prGlueInfo->prP2PInfo || !prGlueInfo->prP2PInfo->prDevHandler)
+		return ERR_PTR(-ENODEV);
+
+	wdev = gprP2pWdev2;
+	if (!wdev) {
+		wdev = kzalloc(sizeof(*wdev), GFP_KERNEL);
+		if (!wdev)
+			return ERR_PTR(-ENOMEM);
+		gprP2pWdev2 = wdev;
+	}
+	wdev->wiphy = wiphy;
+	wdev->iftype = type;
+
+	prDevName = (name && name[0]) ? name :
+		    ((type == NL80211_IFTYPE_AP ||
+		      type == NL80211_IFTYPE_P2P_GO) ? "ap%d" : "p2p%d");
+	prDevHandler = alloc_netdev_mq(sizeof(P_GLUE_INFO_T), prDevName,
+				       NET_NAME_PREDICTABLE, ether_setup,
+				       CFG_MAX_TXQ_NUM);
+	if (!prDevHandler) {
+		kfree(wdev);
+		return ERR_PTR(-ENOMEM);
+	}
+	*((P_GLUE_INFO_T *) netdev_priv(prDevHandler)) = prGlueInfo;
+	ether_addr_copy(rMacAddr, prGlueInfo->prP2PInfo->prDevHandler->dev_addr);
+	rMacAddr[0] ^= 0x04;
+	dev_addr_mod(prDevHandler, 0, rMacAddr, ETH_ALEN);
+	ether_addr_copy(prDevHandler->perm_addr, rMacAddr);
+	prDevHandler->netdev_ops = &p2p_netdev_ops;
+	prDevHandler->ieee80211_ptr = wdev;
+	wdev->netdev = prDevHandler;
+#if CFG_TCP_IP_CHKSUM_OFFLOAD
+	prDevHandler->features = NETIF_F_IP_CSUM;
+#endif
+	ret = cfg80211_register_netdevice(prDevHandler);
+	if (ret) {
+		free_netdev(prDevHandler);
+		wdev->netdev = NULL;
+		return ERR_PTR(ret);
+	}
+	prDevHandler->needs_free_netdev = true;
+	g_fgP2pVif2Active = TRUE;
+	if (prGlueInfo->prP2PInfo) {
+		prGlueInfo->prP2PInfo->prWdev = wdev;
+		prGlueInfo->prP2PInfo->prDevHandler = prDevHandler;
+	}
+	DBGLOG(P2P, INFO, "add secondary vif %s type=%d ok\n",
+	       prDevHandler->name, (int)type);
+	return wdev;
+}
 
 /* Standard cfg80211 virtual interface creation/deletion for the P2P/AP wiphy.
  * The legacy vendor path created ap0/p2p0 via /dev/wmtWifi echo A/P. These
@@ -1148,6 +1218,7 @@ p2p_cfg_add_virtual_intf(struct wiphy *wiphy, const char *name,
 {
 	P_GLUE_INFO_T prGlueInfo = NULL;
 	struct net_device *prDevHandler = NULL;
+	P_BSS_INFO_T prP2pBssInfo = NULL;
 	BOOLEAN fgIsApMode;
 	const char *prDevName;
 	int ret;
@@ -1170,7 +1241,7 @@ p2p_cfg_add_virtual_intf(struct wiphy *wiphy, const char *name,
 		return ERR_PTR(-ENODEV);
 	if (prGlueInfo->prAdapter->fgIsP2PRegistered ||
 	    prGlueInfo->prP2PInfo)
-		return ERR_PTR(-EBUSY);
+		return p2p_cfg_add_secondary_intf(wiphy, prGlueInfo, name, type);
 
 	/* After a previous del_virtual_intf, wdev->netdev is left pointing at
 	 * the netdev until nl80211_post_doit() drops its reference and the
@@ -1189,6 +1260,13 @@ p2p_cfg_add_virtual_intf(struct wiphy *wiphy, const char *name,
 		return ERR_PTR(-ENOMEM);
 
 	prGlueInfo->prAdapter->fgIsP2PRegistered = TRUE;
+	if (!fgIsApMode) {
+		prP2pBssInfo = &prGlueInfo->prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_P2P_INDEX];
+		prP2pBssInfo->eCurrentOPMode = OP_MODE_INFRASTRUCTURE;
+		prP2pBssInfo->eIntendOPMode = OP_MODE_INFRASTRUCTURE;
+		COPY_MAC_ADDR(prP2pBssInfo->aucOwnMacAddr, prGlueInfo->prAdapter->rWifiVar.aucInterfaceAddress);
+		COPY_MAC_ADDR(prP2pBssInfo->aucBSSID, prGlueInfo->prAdapter->rWifiVar.aucInterfaceAddress);
+	}
 	prDevHandler = prGlueInfo->prP2PInfo->prDevHandler;
 	if (!prDevHandler) {
 		p2pRemove(prGlueInfo);
@@ -1225,9 +1303,27 @@ static int p2p_cfg_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wd
 	P_GLUE_INFO_T prGlueInfo = NULL;
 	struct net_device *prDevHandler;
 
+	if (g_fgP2pVif2Active && gprP2pWdev2 && wdev == gprP2pWdev2 &&
+	    wiphy == gprP2pWdev2->wiphy) {
+		if (!wlanExportGlueInfo(&prGlueInfo) || !prGlueInfo ||
+		    !prGlueInfo->prAdapter)
+			return -ENODEV;
+		prDevHandler = wdev->netdev;
+		if (!prDevHandler)
+			return -ENODEV;
+		DBGLOG(P2P, INFO, "del secondary vif %s type=%d\n",
+		       prDevHandler->name, (int)wdev->iftype);
+		prDevHandler->needs_free_netdev = true;
+		if (prDevHandler->reg_state == NETREG_REGISTERED)
+			cfg80211_unregister_wdev(wdev);
+		g_fgP2pVif2Active = FALSE;
+		return 0;
+	}
 	if (!wiphy || !gprP2pWdev || wdev != gprP2pWdev ||
 	    wiphy != gprP2pWdev->wiphy)
 		return -EINVAL;
+	if (g_fgP2pVif2Active)
+		return -EBUSY;
 	if (!wlanExportGlueInfo(&prGlueInfo) || !prGlueInfo ||
 	    !prGlueInfo->prAdapter)
 		return -ENODEV;

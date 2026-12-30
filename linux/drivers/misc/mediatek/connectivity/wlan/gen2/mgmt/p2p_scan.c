@@ -665,6 +665,19 @@ scanP2pProcessBeaconAndProbeResp(IN P_ADAPTER_T prAdapter,
 	prP2pBssInfo = &(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_P2P_INDEX]);
 	prP2pConnSettings = prAdapter->rWifiVar.prP2PConnSettings;
 	fgIsSkipThisBeacon = FALSE;
+	/* Legacy AP (no P2P IE) P2P GC: defer PM connected indication until first
+	 * beacon from the connected AP, same as the P2P-IE path below, so firmware
+	 * cancels its 30s connect/beacon timeout timer (CMD_INDICATE_PM_BSS_CONNECTED).
+	 */
+	if ((!prBssDesc->fgIsP2PPresent) &&
+	    (!prP2pBssInfo->ucDTIMPeriod) &&
+	    (prP2pBssInfo->eCurrentOPMode == OP_MODE_INFRASTRUCTURE) &&
+	    (prP2pBssInfo->eConnectionState == PARAM_MEDIA_STATE_CONNECTED) &&
+	    ((prWlanBeaconFrame->u2FrameCtrl & MASK_FRAME_TYPE) == MAC_FRAME_BEACON) &&
+	    EQUAL_MAC_ADDR(prBssDesc->aucBSSID, prP2pBssInfo->aucBSSID)) {
+		prP2pBssInfo->ucDTIMPeriod = prBssDesc->ucDTIMPeriod;
+		nicPmIndicateBssConnected(prAdapter, NETWORK_TYPE_P2P_INDEX);
+	}
 	if (prBssDesc->fgIsP2PPresent) {
 		if ((prP2pBssInfo->eCurrentOPMode == OP_MODE_INFRASTRUCTURE) &&	/* P2P GC */
 		    (prP2pBssInfo->eConnectionState == PARAM_MEDIA_STATE_CONNECTED) &&	/* Connected */
@@ -808,7 +821,8 @@ scanP2pSearchDesc(IN P_ADAPTER_T prAdapter, IN P_BSS_INFO_T prP2pBssInfo, IN P_P
 				continue;
 			}
 
-			if (!prBssDesc->fgIsP2PPresent) {
+			if (!prBssDesc->fgIsP2PPresent &&
+			    prP2pBssInfo->eCurrentOPMode != OP_MODE_INFRASTRUCTURE) {
 				DBGLOG(P2P, ERROR, "SSID, BSSID, BSSTYPE match, but no P2P IE present.\n");
 				continue;
 			}
