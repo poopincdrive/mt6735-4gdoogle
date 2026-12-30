@@ -1,6 +1,6 @@
 # mt6735-4gdoogle
 
-本项目是受到高通410随身wifi社区的启发，尝试在mt6735家族的随身wifi上运行主线linux。既然是随身wifi，那么那么肯定需要移植wifi，蓝牙和modem，而这几个驱动恰巧就是postmarkterOS的社区仓库（gitlab.com/mt6735-mainline）明确表示不想搞的驱动。
+本项目是受到高通410随身wifi社区的启发，尝试在mt6735家族的随身wifi上运行主线linux。既然是随身wifi，那么肯定需要移植wifi，蓝牙和modem，而这几个驱动恰巧就是postmarkterOS的社区仓库（gitlab.com/mt6735-mainline）明确表示不想搞的驱动。
 
 主线源码来自 https://gitlab.com/mt6735-mainline
 下游源码主要参考了orangpepi的安卓sdk以及linux源码仓库，详见
